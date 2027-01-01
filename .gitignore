@@ -1,0 +1,26 @@
+# Gradle & Kotlin caches
+.gradle/
+.kotlin/
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+!android/gradle/wrapper/gradle-wrapper.jar
+
+# Local machine SDK paths
+local.properties
+android/local.properties
+
+# IDE & OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing keys & local secrets
+*.jks
+*.keystore
+secrets.properties
