@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="midnight_bg">#0E101D</color>
+    <color name="surface_card">#1A1D30</color>
+    <color name="lavender_accent">#BDB8FF</color>
+    <color name="mint_ready">#6EE7A6</color>
+</resources>

@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Notifilm</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_home">Beranda</string>
+    <string name="nav_schedule">Jadwal</string>
+    <string name="nav_library">Koleksi</string>
+
+    <!-- Actions -->
+    <string name="action_add">Tambah</string>
+    <string name="action_save">Simpan</string>
+    <string name="action_skip">Lewati</string>
+    <string name="action_undo">Urungkan</string>
+    <string name="action_back">Kembali</string>
+    <string name="action_settings">Pengaturan</string>
+    <string name="action_refresh">Perbarui</string>
+    <string name="action_watched">Sudah saya tonton</string>
+    <string name="action_i_forgot">Saya lupa</string>
+    <string name="action_show_posters">Tampilkan poster</string>
+
+    <!-- Screen Titles -->
+    <string name="home_title">Notifilm</string>
+    <string name="schedule_title">Jadwal</string>
+    <string name="library_title">Koleksiku</string>
+    <string name="add_title">Tambah tontonan</string>
+    <string name="onboarding_title">Pernah nonton yang mana?</string>
+    <string name="onboarding_subtitle">Ketuk posternya, tak perlu ingat judul.</string>
+    <string name="progress_title">Terakhir nonton sampai mana?</string>
+
+    <!-- Status Labels -->
+    <string name="section_ready_to_watch">Siap ditonton</string>
+    <string name="section_releasing_soon">Segera rilis</string>
+    <string name="section_no_date">Belum ada tanggal</string>
+    <string name="status_ready">Siap ditonton</string>
+    <string name="status_waiting">Menunggu</string>
+    <string name="status_completed">Tamat</string>
+    <string name="status_watched">Sudah ditonton</string>
+    <string name="status_not_watched">Belum ditonton</string>
+    <string name="status_no_news">Belum ada kabar</string>
+    <string name="status_announced">Lanjutan diumumkan</string>
+    <string name="status_not_started">Belum mulai (Ingin ditonton)</string>
+
+    <!-- Filter Chips -->
+    <string name="filter_all">Semua</string>
+    <string name="filter_ready">Siap</string>
+    <string name="filter_waiting">Menunggu</string>
+    <string name="filter_completed">Tamat</string>
+
+    <!-- Detail & Notifications -->
+    <string name="detail_remind_on_release">Ingatkan saat rilis</string>
+    <string name="notif_action_view">Lihat</string>
+    <string name="notif_action_snooze_tomorrow">Ingatkan besok</string>
+    <string name="search_hint">Cari judul…</string>
+    <string name="forgot_title_header">Lupa judulnya?</string>
+    <string name="forgot_title_subtitle">Pilih petunjuk yang kamu ingat</string>
+    <string name="forgot_genre_label">Jenis cerita</string>
+    <string name="forgot_year_label">Kira-kira nonton tahun</string>
+</resources>
