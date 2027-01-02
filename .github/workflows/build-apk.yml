@@ -13,15 +13,6 @@ on:
         description: "Versi aplikasi (opsional, contoh: 1.0.0)"
         required: false
         default: ""
-      build_variant:
-        description: "Varian APK yang dibangun"
-        required: true
-        default: "both"
-        type: choice
-        options:
-          - both
-          - release
-          - debug
 
 concurrency:
   group: build-apk-${{ github.ref }}
@@ -32,7 +23,7 @@ permissions:
 
 jobs:
   build-apk:
-    name: Build & Package Notifilm APK
+    name: Build Notifilm Release APK
     runs-on: ubuntu-latest
 
     steps:
@@ -102,17 +93,7 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: ./gradlew testDebugUnitTest --stacktrace
 
-      - name: Build Debug APK
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_variant == 'both' || inputs.build_variant == 'debug' }}
-        working-directory: android
-        env:
-          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-          VERSION_CODE: ${{ steps.version.outputs.version_code }}
-          VERSION_NAME: ${{ steps.version.outputs.version_name }}
-        run: ./gradlew assembleDebug --stacktrace
-
       - name: Build Release APK
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_variant == 'both' || inputs.build_variant == 'release' }}
         working-directory: android
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
@@ -124,20 +105,12 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew assembleRelease --stacktrace
 
-      - name: Stage APK outputs & SHA-256 checksums
+      - name: Stage Release APK
         shell: bash
         run: |
           mkdir -p dist
           VER="${{ steps.version.outputs.version_name }}"
-
-          if [[ -f android/app/build/outputs/apk/release/app-release.apk ]]; then
-            cp android/app/build/outputs/apk/release/app-release.apk "dist/Notifilm-v${VER}-release.apk"
-          fi
-          if [[ -f android/app/build/outputs/apk/debug/app-debug.apk ]]; then
-            cp android/app/build/outputs/apk/debug/app-debug.apk "dist/Notifilm-v${VER}-debug.apk"
-          fi
-
-          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          cp android/app/build/outputs/apk/release/app-release.apk "dist/Notifilm-v${VER}.apk"
           ls -lh dist/
 
       - name: Clean up temporary keystore
@@ -145,11 +118,11 @@ jobs:
         shell: bash
         run: rm -f "$RUNNER_TEMP/notifilm-release.keystore"
 
-      - name: Upload APK Artifacts
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Notifilm-APK-v${{ steps.version.outputs.version_name }}
-          path: dist/*
+          name: Notifilm-v${{ steps.version.outputs.version_name }}
+          path: dist/*.apk
           retention-days: 30
           if-no-files-found: error
 
@@ -158,6 +131,4 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: |
-            dist/*.apk
-            dist/SHA256SUMS.txt
+          files: dist/*.apk
