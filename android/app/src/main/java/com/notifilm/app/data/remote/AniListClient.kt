@@ -8,6 +8,7 @@ import com.notifilm.app.domain.model.MediaCandidate
 import com.notifilm.app.domain.model.MediaType
 import com.notifilm.app.domain.model.ReleaseDateInfo
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -39,6 +40,8 @@ data class AniListMediaDetail(
 
 /**
  * Primary realtime Anime source via AniList GraphQL API (free, no API key required).
+ * Uses nested 2-level relation queries and batch id_in fetches to construct entire franchises
+ * in 1-2 requests (< 1s) instead of sequential per-node fetches.
  */
 class AniListClient(
     private val http: ResilientHttpClient,
@@ -57,11 +60,15 @@ class AniListClient(
                 },
             )
         }
-        val root = http.postJson(DataSourceId.ANILIST, ENDPOINT, http.json.encodeToString(payload))
-            .asObjectOrNull() ?: return emptyList()
+        val root = http.postJson(
+            source = DataSourceId.ANILIST,
+            url = ENDPOINT,
+            bodyJson = http.json.encodeToString(payload),
+            fastMode = true,
+        ).asObjectOrNull() ?: return emptyList()
 
         val items = root.obj("data")?.obj("Page")?.arr("media") ?: return emptyList()
-        return items.mapNotNull { parseMediaObject(it.asObjectOrNull())?.toCandidate() }
+        return items.mapNotNull { parseMediaObject(it.asObjectOrNull(), relationDepth = 0)?.toCandidate() }
     }
 
     suspend fun discoverAnime(
@@ -82,11 +89,15 @@ class AniListClient(
             put("query", DISCOVER_QUERY)
             put("variables", variables)
         }
-        val root = http.postJson(DataSourceId.ANILIST, ENDPOINT, http.json.encodeToString(payload))
-            .asObjectOrNull() ?: return emptyList()
+        val root = http.postJson(
+            source = DataSourceId.ANILIST,
+            url = ENDPOINT,
+            bodyJson = http.json.encodeToString(payload),
+            fastMode = true,
+        ).asObjectOrNull() ?: return emptyList()
 
         val items = root.obj("data")?.obj("Page")?.arr("media") ?: return emptyList()
-        return items.mapNotNull { parseMediaObject(it.asObjectOrNull())?.toCandidate() }
+        return items.mapNotNull { parseMediaObject(it.asObjectOrNull(), relationDepth = 0)?.toCandidate() }
     }
 
     suspend fun getUpcomingPopularAnime(page: Int = 1, perPage: Int = 15): List<MediaCandidate> {
@@ -100,16 +111,20 @@ class AniListClient(
                 },
             )
         }
-        val root = http.postJson(DataSourceId.ANILIST, ENDPOINT, http.json.encodeToString(payload))
-            .asObjectOrNull() ?: return emptyList()
+        val root = http.postJson(
+            source = DataSourceId.ANILIST,
+            url = ENDPOINT,
+            bodyJson = http.json.encodeToString(payload),
+            fastMode = true,
+        ).asObjectOrNull() ?: return emptyList()
 
         val items = root.obj("data")?.obj("Page")?.arr("media") ?: return emptyList()
-        return items.mapNotNull { parseMediaObject(it.asObjectOrNull())?.toCandidate() }
+        return items.mapNotNull { parseMediaObject(it.asObjectOrNull(), relationDepth = 0)?.toCandidate() }
     }
 
     suspend fun getMediaWithRelations(anilistId: Int): AniListMediaDetail? {
         val payload = buildJsonObject {
-            put("query", DETAIL_WITH_RELATIONS_QUERY)
+            put("query", DETAIL_WITH_NESTED_RELATIONS_QUERY)
             put(
                 "variables",
                 buildJsonObject {
@@ -117,16 +132,19 @@ class AniListClient(
                 },
             )
         }
-        val root = http.postJson(DataSourceId.ANILIST, ENDPOINT, http.json.encodeToString(payload))
-            .asObjectOrNull() ?: return null
+        val root = http.postJson(
+            source = DataSourceId.ANILIST,
+            url = ENDPOINT,
+            bodyJson = http.json.encodeToString(payload),
+        ).asObjectOrNull() ?: return null
 
         val mediaObj = root.obj("data")?.obj("Media") ?: return null
-        return parseMediaObject(mediaObj, includeRelations = true)
+        return parseMediaObject(mediaObj, relationDepth = 2)
     }
 
     suspend fun getMediaByMalId(malId: Int): AniListMediaDetail? {
         val payload = buildJsonObject {
-            put("query", DETAIL_BY_MAL_QUERY)
+            put("query", DETAIL_BY_MAL_NESTED_QUERY)
             put(
                 "variables",
                 buildJsonObject {
@@ -134,16 +152,46 @@ class AniListClient(
                 },
             )
         }
-        val root = http.postJson(DataSourceId.ANILIST, ENDPOINT, http.json.encodeToString(payload))
-            .asObjectOrNull() ?: return null
+        val root = http.postJson(
+            source = DataSourceId.ANILIST,
+            url = ENDPOINT,
+            bodyJson = http.json.encodeToString(payload),
+        ).asObjectOrNull() ?: return null
 
         val mediaObj = root.obj("data")?.obj("Media") ?: return null
-        return parseMediaObject(mediaObj, includeRelations = true)
+        return parseMediaObject(mediaObj, relationDepth = 2)
+    }
+
+    /**
+     * Fetches up to 10 frontier anime nodes and their direct relations in a SINGLE HTTP request.
+     */
+    suspend fun getMediaBatchWithRelations(ids: List<Int>): List<AniListMediaDetail> {
+        val distinctIds = ids.distinct().take(10)
+        if (distinctIds.isEmpty()) return emptyList()
+
+        val payload = buildJsonObject {
+            put("query", BATCH_RELATIONS_QUERY)
+            put(
+                "variables",
+                buildJsonObject {
+                    put("ids", JsonArray(distinctIds.map { JsonPrimitive(it) }))
+                },
+            )
+        }
+        val root = http.postJson(
+            source = DataSourceId.ANILIST,
+            url = ENDPOINT,
+            bodyJson = http.json.encodeToString(payload),
+            fastMode = true,
+        ).asObjectOrNull() ?: return emptyList()
+
+        val items = root.obj("data")?.obj("Page")?.arr("media") ?: return emptyList()
+        return items.mapNotNull { parseMediaObject(it.asObjectOrNull(), relationDepth = 1) }
     }
 
     private fun parseMediaObject(
         obj: JsonObject?,
-        includeRelations: Boolean = false,
+        relationDepth: Int,
     ): AniListMediaDetail? {
         if (obj == null) return null
         val id = obj.intVal("id") ?: return null
@@ -170,14 +218,16 @@ class AniListClient(
         )
 
         val coverObj = obj.obj("coverImage")
-        val posterUrl = coverObj?.str("extraLarge") ?: coverObj?.str("large") ?: coverObj?.str("medium")
+        // Prefer 'large' (~40KB) over 'extraLarge' (~250KB) for faster poster rendering
+        val posterUrl = coverObj?.str("large") ?: coverObj?.str("extraLarge") ?: coverObj?.str("medium")
         val nextAiringObj = obj.obj("nextAiringEpisode")
 
-        val relations = if (includeRelations) {
+        val relations = if (relationDepth > 0) {
             obj.obj("relations")?.arr("edges").orEmpty().mapNotNull { edgeEl ->
                 val edge = edgeEl.asObjectOrNull() ?: return@mapNotNull null
                 val relType = edge.str("relationType") ?: return@mapNotNull null
-                val node = parseMediaObject(edge.obj("node"), includeRelations = false) ?: return@mapNotNull null
+                val node = parseMediaObject(edge.obj("node"), relationDepth = relationDepth - 1)
+                    ?: return@mapNotNull null
                 AniListRelationNode(relationType = relType, media = node)
             }
         } else {
@@ -255,6 +305,21 @@ class AniListClient(
             else -> EntryReleaseState.NO_NEWS
         }
 
+        private const val COMPACT_SEARCH_FIELDS = """
+            id
+            idMal
+            type
+            format
+            status
+            seasonYear
+            startDate { year }
+            title { romaji english }
+            synonyms
+            coverImage { large }
+            genres
+            popularity
+        """
+
         private const val MEDIA_FIELDS = """
             id
             idMal
@@ -266,7 +331,7 @@ class AniListClient(
             startDate { year month day }
             title { romaji english native }
             synonyms
-            coverImage { extraLarge large }
+            coverImage { large extraLarge }
             bannerImage
             genres
             popularity
@@ -284,7 +349,7 @@ class AniListClient(
                   sort: [SEARCH_MATCH, POPULARITY_DESC],
                   isAdult: false
                 ) {
-                  $MEDIA_FIELDS
+                  $COMPACT_SEARCH_FIELDS
                 }
               }
             }
@@ -302,7 +367,7 @@ class AniListClient(
                   sort: [POPULARITY_DESC],
                   isAdult: false
                 ) {
-                  $MEDIA_FIELDS
+                  $COMPACT_SEARCH_FIELDS
                 }
               }
             }
@@ -318,13 +383,13 @@ class AniListClient(
                   sort: [POPULARITY_DESC],
                   isAdult: false
                 ) {
-                  $MEDIA_FIELDS
+                  $COMPACT_SEARCH_FIELDS
                 }
               }
             }
         """
 
-        private const val DETAIL_WITH_RELATIONS_QUERY = """
+        private const val DETAIL_WITH_NESTED_RELATIONS_QUERY = """
             query (${'$'}id: Int) {
               Media(id: ${'$'}id, type: ANIME) {
                 $MEDIA_FIELDS
@@ -333,6 +398,14 @@ class AniListClient(
                     relationType(version: 2)
                     node {
                       $MEDIA_FIELDS
+                      relations {
+                        edges {
+                          relationType(version: 2)
+                          node {
+                            $MEDIA_FIELDS
+                          }
+                        }
+                      }
                     }
                   }
                 }
@@ -340,7 +413,7 @@ class AniListClient(
             }
         """
 
-        private const val DETAIL_BY_MAL_QUERY = """
+        private const val DETAIL_BY_MAL_NESTED_QUERY = """
             query (${'$'}idMal: Int) {
               Media(idMal: ${'$'}idMal, type: ANIME) {
                 $MEDIA_FIELDS
@@ -349,6 +422,32 @@ class AniListClient(
                     relationType(version: 2)
                     node {
                       $MEDIA_FIELDS
+                      relations {
+                        edges {
+                          relationType(version: 2)
+                          node {
+                            $MEDIA_FIELDS
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+        """
+
+        private const val BATCH_RELATIONS_QUERY = """
+            query (${'$'}ids: [Int]) {
+              Page(page: 1, perPage: 10) {
+                media(id_in: ${'$'}ids, type: ANIME) {
+                  $MEDIA_FIELDS
+                  relations {
+                    edges {
+                      relationType(version: 2)
+                      node {
+                        $MEDIA_FIELDS
+                      }
                     }
                   }
                 }

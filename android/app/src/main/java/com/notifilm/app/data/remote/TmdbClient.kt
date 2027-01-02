@@ -43,7 +43,7 @@ class TmdbClient(
         val key = apiKeyProvider().trim()
         if (key.isEmpty() || query.isBlank()) return emptyList()
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-        val root = getTmdb(key, "/search/multi?query=$encoded&include_adult=false&language=id-ID")
+        val root = getTmdb(key, "/search/multi?query=$encoded&include_adult=false&language=id-ID", fastMode = true)
             ?: return emptyList()
 
         return root.arr("results").take(limit).mapNotNull { el ->
@@ -280,7 +280,7 @@ class TmdbClient(
         )
     }
 
-    private suspend fun getTmdb(key: String, pathAndQuery: String): JsonObject? {
+    private suspend fun getTmdb(key: String, pathAndQuery: String, fastMode: Boolean = false): JsonObject? {
         val isBearerToken = key.length > 48 || key.contains('.')
         val url = if (isBearerToken) {
             "$BASE_URL$pathAndQuery"
@@ -293,7 +293,7 @@ class TmdbClient(
         } else {
             mapOf("Accept" to "application/json")
         }
-        return http.getJson(DataSourceId.TMDB, url, headers).asObjectOrNull()
+        return http.getJson(DataSourceId.TMDB, url, headers, fastMode = fastMode).asObjectOrNull()
     }
 
     private fun parseSearchResult(obj: JsonObject?, mediaType: MediaType): MediaCandidate? {

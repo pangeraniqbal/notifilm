@@ -193,7 +193,16 @@ fun LibraryScreen(
         NotifilmChipRow(
             items = LibraryFilter.entries,
             selectedItem = state.selectedFilter,
-            labelOf = { filter -> stringResource(filter.labelRes) },
+            labelOf = { filter ->
+                val base = stringResource(filter.labelRes)
+                val count = when (filter) {
+                    LibraryFilter.ALL -> state.totalCount
+                    LibraryFilter.READY -> state.readyCount
+                    LibraryFilter.WAITING -> state.waitingCount
+                    LibraryFilter.COMPLETED -> state.completedCount
+                }
+                if (state.totalCount > 0 && count > 0) "$base ($count)" else base
+            },
             onSelect = vm::selectFilter,
         )
 

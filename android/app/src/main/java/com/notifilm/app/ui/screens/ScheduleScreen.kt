@@ -22,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,6 +42,7 @@ import com.notifilm.app.ui.components.NotifilmEmptyState
 import com.notifilm.app.ui.components.NotifilmFilterChip
 import com.notifilm.app.ui.components.NotifilmPoster
 import com.notifilm.app.ui.components.QuickProgressSheet
+import com.notifilm.app.ui.components.ShimmerCandidateCard
 import com.notifilm.app.ui.theme.NotifilmColors
 import com.notifilm.app.ui.viewmodel.ScheduleTab
 import com.notifilm.app.ui.viewmodel.ScheduleViewModel
@@ -178,19 +178,8 @@ fun ScheduleScreen(
             }
         } else {
             if (state.isLoadingPopular) {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(220.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(
-                            color = NotifilmColors.Primary,
-                            strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(28.dp),
-                        )
-                    }
+                items(5) {
+                    ShimmerCandidateCard()
                 }
             } else if (state.popularUpcoming.isEmpty()) {
                 item {

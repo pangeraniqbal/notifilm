@@ -56,6 +56,7 @@ enum class DataSourceId(val displayName: String) {
     KITSU("Kitsu"),
     TVMAZE("TVMaze"),
     CINEMETA("Cinemeta"),
+    IMDB_SUGGEST("IMDb"),
     WIKIDATA("Wikidata"),
     TMDB("TMDB"),
 }
@@ -237,4 +238,5 @@ data class UserPreferences(
     val syncIntervalHours: Int = 6,
     val customTmdbApiKey: String = "",
     val lastGlobalSyncEpochMs: Long = 0L,
+    val recentSearches: List<String> = emptyList(),
 )

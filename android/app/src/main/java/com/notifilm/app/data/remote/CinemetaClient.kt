@@ -43,7 +43,7 @@ class CinemetaClient(
         }
         val encoded = URLEncoder.encode(clean, "UTF-8").replace("+", "%20")
         val url = "$BASE_URL/catalog/$typeSlug/top/search=$encoded.json"
-        val root = http.getJson(DataSourceId.CINEMETA, url).asObjectOrNull() ?: return emptyList()
+        val root = http.getJson(DataSourceId.CINEMETA, url, fastMode = true).asObjectOrNull() ?: return emptyList()
 
         return root.arr("metas").take(limit).mapIndexedNotNull { idx, el ->
             parsePreview(el.asObjectOrNull(), mediaType, rankBonus = (limit - idx) * 20.0)
@@ -69,7 +69,7 @@ class CinemetaClient(
             "$BASE_URL/catalog/$typeSlug/top.json"
         }
 
-        val root = http.getJson(DataSourceId.CINEMETA, url).asObjectOrNull() ?: return emptyList()
+        val root = http.getJson(DataSourceId.CINEMETA, url, fastMode = true).asObjectOrNull() ?: return emptyList()
         val all = root.arr("metas").mapIndexedNotNull { idx, el ->
             parsePreview(el.asObjectOrNull(), mediaType, rankBonus = (200 - idx).coerceAtLeast(1).toDouble())
         }

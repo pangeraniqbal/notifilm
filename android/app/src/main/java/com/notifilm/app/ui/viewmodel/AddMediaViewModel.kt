@@ -3,6 +3,7 @@ package com.notifilm.app.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.notifilm.app.data.repository.NotifilmRepository
+import com.notifilm.app.domain.logic.SmartQueryEngine
 import com.notifilm.app.domain.model.MediaCandidate
 import com.notifilm.app.domain.model.MediaType
 import com.notifilm.app.domain.model.TrackedFranchise
@@ -19,8 +20,12 @@ import kotlinx.coroutines.launch
 data class AddMediaUiState(
     val query: String = "",
     val searchFilter: MediaType? = null,
+    val instantPredictions: List<String> = emptyList(),
+    val correctedSuggestion: String? = null,
+    val recentSearches: List<String> = emptyList(),
     val searchResults: List<MediaCandidate> = emptyList(),
     val isSearching: Boolean = false,
+    val isEnriching: Boolean = false,
     val hasSearched: Boolean = false,
     // "Lupa judulnya?" clue finder state
     val clueMediaType: MediaType = MediaType.ANIME,
@@ -47,8 +52,22 @@ class AddMediaViewModel(
     val uiState: StateFlow<AddMediaUiState> = combine(
         internalState,
         repository.observeTrackedIds(),
-    ) { state, tracked ->
-        state.copy(trackedIds = tracked)
+        repository.preferencesFlow,
+    ) { state, tracked, prefs ->
+        val predictions = if (state.query.isNotBlank()) {
+            SmartQueryEngine.instantPredictions(
+                rawQuery = state.query,
+                recentSearches = prefs.recentSearches,
+                limit = 6,
+            )
+        } else {
+            emptyList()
+        }
+        state.copy(
+            trackedIds = tracked,
+            recentSearches = prefs.recentSearches,
+            instantPredictions = predictions,
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
@@ -66,14 +85,37 @@ class AddMediaViewModel(
                 showCluePosters = if (newQuery.isNotBlank()) false else it.showCluePosters,
             )
         }
-        triggerDebouncedSearch()
+        triggerStreamingSearch(immediate = false)
+    }
+
+    fun applySuggestion(suggestion: String) {
+        internalState.update {
+            it.copy(
+                query = suggestion,
+                showCluePosters = false,
+            )
+        }
+        viewModelScope.launch { repository.recordSearchQuery(suggestion) }
+        triggerStreamingSearch(immediate = true)
+    }
+
+    fun submitQueryImmediate() {
+        val clean = internalState.value.query.trim()
+        if (clean.length >= 2) {
+            viewModelScope.launch { repository.recordSearchQuery(clean) }
+            triggerStreamingSearch(immediate = true)
+        }
+    }
+
+    fun clearRecentSearches() {
+        viewModelScope.launch { repository.clearSearchHistory() }
     }
 
     fun selectSearchFilter(mediaType: MediaType?) {
         if (internalState.value.searchFilter == mediaType) return
         internalState.update { it.copy(searchFilter = mediaType) }
-        if (internalState.value.query.trim().length >= 2) {
-            triggerDebouncedSearch(immediate = true)
+        if (internalState.value.query.trim().isNotEmpty()) {
+            triggerStreamingSearch(immediate = true)
         }
     }
 
@@ -114,6 +156,10 @@ class AddMediaViewModel(
     }
 
     fun openCandidatePreview(candidate: MediaCandidate) {
+        val currentQuery = internalState.value.query.trim()
+        if (currentQuery.length >= 2) {
+            viewModelScope.launch { repository.recordSearchQuery(candidate.title) }
+        }
         internalState.update {
             it.copy(
                 previewCandidate = candidate,
@@ -163,14 +209,30 @@ class AddMediaViewModel(
         }
     }
 
-    private fun triggerDebouncedSearch(immediate: Boolean = false) {
+    private fun triggerStreamingSearch(immediate: Boolean) {
         searchJob?.cancel()
         val query = internalState.value.query.trim()
-        if (query.length < 2) {
+        if (query.isEmpty()) {
             internalState.update {
                 it.copy(
                     searchResults = emptyList(),
+                    correctedSuggestion = null,
                     isSearching = false,
+                    isEnriching = false,
+                    hasSearched = false,
+                )
+            }
+            return
+        }
+
+        // For 1-character input, instant local predictions already show in 0ms without network spam
+        if (query.length < 2 && !immediate) {
+            internalState.update {
+                it.copy(
+                    searchResults = emptyList(),
+                    correctedSuggestion = null,
+                    isSearching = false,
+                    isEnriching = false,
                     hasSearched = false,
                 )
             }
@@ -179,18 +241,25 @@ class AddMediaViewModel(
 
         val filter = internalState.value.searchFilter
         searchJob = viewModelScope.launch {
-            internalState.update { it.copy(isSearching = true) }
-            if (!immediate) {
-                delay(380L)
-            }
-            val results = runCatching { repository.searchCatalog(query, filter) }
-                .getOrElse { emptyList() }
             internalState.update {
                 it.copy(
-                    searchResults = results,
-                    isSearching = false,
-                    hasSearched = true,
+                    isSearching = it.searchResults.isEmpty(),
+                    isEnriching = true,
                 )
+            }
+            if (!immediate) {
+                delay(180L)
+            }
+            repository.searchCatalogStream(query, filter).collect { update ->
+                internalState.update { current ->
+                    current.copy(
+                        searchResults = update.results,
+                        correctedSuggestion = update.correctedSuggestion,
+                        isSearching = update.isStillEnriching && update.results.isEmpty(),
+                        isEnriching = update.isStillEnriching,
+                        hasSearched = !update.isStillEnriching || update.results.isNotEmpty(),
+                    )
+                }
             }
         }
     }

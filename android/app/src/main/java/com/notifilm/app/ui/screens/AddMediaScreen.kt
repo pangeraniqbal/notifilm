@@ -27,12 +27,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -46,12 +51,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.notifilm.app.R
+import com.notifilm.app.domain.logic.SmartQueryEngine
 import com.notifilm.app.domain.model.MediaCandidate
 import com.notifilm.app.domain.model.MediaType
 import com.notifilm.app.ui.components.NotifilmCard
@@ -61,6 +69,8 @@ import com.notifilm.app.ui.components.NotifilmPoster
 import com.notifilm.app.ui.components.NotifilmPrimaryButton
 import com.notifilm.app.ui.components.NotifilmSecondaryButton
 import com.notifilm.app.ui.components.QuickProgressSheet
+import com.notifilm.app.ui.components.ShimmerCandidateCard
+import com.notifilm.app.ui.components.ShimmerPosterGrid
 import com.notifilm.app.ui.theme.NotifilmColors
 import com.notifilm.app.ui.theme.NotifilmRadius
 import com.notifilm.app.ui.viewmodel.AddMediaViewModel
@@ -84,6 +94,7 @@ fun AddMediaScreen(
         factory = viewModelFactory { AddMediaViewModel(container.repository) },
     )
     val state by vm.uiState.collectAsStateWithLifecycle()
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     BackHandler(enabled = state.showCluePosters) {
         vm.backToClueForm()
@@ -149,19 +160,12 @@ fun AddMediaScreen(
         }
 
         if (state.showCluePosters) {
-            // Visual poster grid result from "Lupa judulnya?"
             when {
                 state.isLoadingClues -> {
-                    Box(
+                    ShimmerPosterGrid(
+                        count = 9,
                         modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(
-                            color = NotifilmColors.Primary,
-                            strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(30.dp),
-                        )
-                    }
+                    )
                 }
                 state.clueResults.isEmpty() -> {
                     Box(
@@ -223,12 +227,12 @@ fun AddMediaScreen(
                 }
             }
         } else {
-            // Main Add & Search + "Lupa judulnya?" form
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                // Smart Search Input
                 item {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -253,12 +257,21 @@ fun AddMediaScreen(
                                 color = NotifilmColors.TextPrimary,
                             ),
                             cursorBrush = SolidColor(NotifilmColors.Primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    keyboardController?.hide()
+                                    vm.submitQueryImmediate()
+                                },
+                            ),
                             decorationBox = { innerTextField ->
                                 if (state.query.isEmpty()) {
                                     Text(
-                                        text = stringResource(R.string.search_hint),
+                                        text = "Cari judul atau singkatan (mis. jjk, dune)…",
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = NotifilmColors.TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 innerTextField()
@@ -267,7 +280,7 @@ fun AddMediaScreen(
                                 .weight(1f)
                                 .padding(horizontal = 12.dp),
                         )
-                        if (state.isSearching) {
+                        if (state.isEnriching && state.query.trim().length >= 2) {
                             CircularProgressIndicator(
                                 color = NotifilmColors.Primary,
                                 strokeWidth = 2.dp,
@@ -281,6 +294,61 @@ fun AddMediaScreen(
                                     tint = NotifilmColors.TextSecondary,
                                 )
                             }
+                        }
+                    }
+                }
+
+                // Instant 0ms predictive suggestions while typing (even from 1 character!)
+                if (state.query.isNotBlank() && state.instantPredictions.isNotEmpty()) {
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(state.instantPredictions) { suggestion ->
+                                PredictionPill(
+                                    text = suggestion,
+                                    onClick = {
+                                        keyboardController?.hide()
+                                        vm.applySuggestion(suggestion)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Typo / abbreviation correction hint pill
+                val corrected = state.correctedSuggestion
+                if (state.query.trim().length >= 2 &&
+                    !corrected.isNullOrBlank() &&
+                    !corrected.equals(state.query.trim(), ignoreCase = true)
+                ) {
+                    item {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .padding(horizontal = 20.dp)
+                                .clip(CircleShape)
+                                .background(NotifilmColors.PrimaryContainer)
+                                .clickable {
+                                    keyboardController?.hide()
+                                    vm.applySuggestion(corrected)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = NotifilmColors.Primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = "Maksudmu: $corrected?",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = NotifilmColors.OnPrimaryContainer,
+                            )
                         }
                     }
                 }
@@ -322,12 +390,16 @@ fun AddMediaScreen(
                         }
                     }
 
-                    if (!state.isSearching && state.hasSearched && state.searchResults.isEmpty()) {
+                    if (state.isSearching && state.searchResults.isEmpty()) {
+                        items(4) {
+                            ShimmerCandidateCard(modifier = Modifier.padding(horizontal = 20.dp))
+                        }
+                    } else if (!state.isSearching && state.hasSearched && state.searchResults.isEmpty()) {
                         item {
                             NotifilmEmptyState(
                                 icon = Icons.Outlined.SearchOff,
                                 title = "Judul tidak ditemukan",
-                                subtitle = "Coba ejaan lain (Inggris/Jepang) atau gunakan pencari petunjuk di bawah.",
+                                subtitle = "Coba sebagian kata saja atau pakai petunjuk visual di bawah.",
                                 modifier = Modifier.padding(horizontal = 20.dp),
                             )
                         }
@@ -340,16 +412,65 @@ fun AddMediaScreen(
                             SearchCandidateCard(
                                 candidate = candidate,
                                 isSaved = isSaved,
-                                onAddClick = { vm.openCandidatePreview(candidate) },
+                                onAddClick = {
+                                    keyboardController?.hide()
+                                    vm.openCandidatePreview(candidate)
+                                },
                                 modifier = Modifier.padding(horizontal = 20.dp),
                             )
                         }
                     }
-                } else {
+                } else if (state.query.isEmpty()) {
+                    // Quick recent searches or trending chips for instant 1-tap search
+                    val quickChips = state.recentSearches.ifEmpty { SmartQueryEngine.trendingQuickChips }
+                    val isRecent = state.recentSearches.isNotEmpty()
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = if (isRecent) "Terakhir dicari" else "Pencarian cepat",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = NotifilmColors.TextSecondary,
+                                )
+                                if (isRecent) {
+                                    Text(
+                                        text = "Hapus",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = NotifilmColors.TextMuted,
+                                        modifier = Modifier.clickable(onClick = vm::clearRecentSearches),
+                                    )
+                                }
+                            }
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(quickChips) { chipText ->
+                                    QuickSearchSuggestionChip(
+                                        text = chipText,
+                                        isHistory = isRecent,
+                                        onClick = {
+                                            keyboardController?.hide()
+                                            vm.applySuggestion(chipText)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // "Lupa judulnya?" clue selector matching Design Guideline 6
                     item {
                         Column(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Column(
@@ -448,6 +569,67 @@ fun AddMediaScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PredictionPill(
+    text: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(NotifilmColors.SurfaceElevated)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = NotifilmColors.TextPrimary,
+            maxLines = 1,
+        )
+        Icon(
+            imageVector = Icons.Rounded.NorthWest,
+            contentDescription = null,
+            tint = NotifilmColors.Primary,
+            modifier = Modifier.size(14.dp),
+        )
+    }
+}
+
+@Composable
+private fun QuickSearchSuggestionChip(
+    text: String,
+    isHistory: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(NotifilmColors.Surface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+    ) {
+        if (isHistory) {
+            Icon(
+                imageVector = Icons.Outlined.History,
+                contentDescription = null,
+                tint = NotifilmColors.TextMuted,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = NotifilmColors.TextPrimary,
+            maxLines = 1,
+        )
     }
 }
 

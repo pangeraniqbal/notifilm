@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.notifilm.app.R
 import com.notifilm.app.data.repository.NotifilmRepository
 import com.notifilm.app.domain.logic.ReleaseStatusEvaluator
+import com.notifilm.app.domain.logic.SmartQueryEngine
 import com.notifilm.app.domain.model.FranchiseBucket
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -31,6 +32,9 @@ data class LibraryUiState(
     val sortMode: LibrarySortMode = LibrarySortMode.RECENT,
     val searchQuery: String = "",
     val totalCount: Int = 0,
+    val readyCount: Int = 0,
+    val waitingCount: Int = 0,
+    val completedCount: Int = 0,
     val items: List<EvaluatedFranchise> = emptyList(),
 )
 
@@ -56,6 +60,10 @@ class LibraryViewModel(
             )
         }
 
+        val readyCount = evaluated.count { it.summary.bucket == FranchiseBucket.READY }
+        val waitingCount = evaluated.count { it.summary.bucket == FranchiseBucket.WAITING }
+        val completedCount = evaluated.count { it.summary.bucket == FranchiseBucket.COMPLETED }
+
         val filteredByBucket = when (filter) {
             LibraryFilter.ALL -> evaluated
             LibraryFilter.READY -> evaluated.filter { it.summary.bucket == FranchiseBucket.READY }
@@ -63,12 +71,12 @@ class LibraryViewModel(
             LibraryFilter.COMPLETED -> evaluated.filter { it.summary.bucket == FranchiseBucket.COMPLETED }
         }
 
-        val cleanQuery = query.trim().lowercase()
+        val cleanQuery = query.trim()
         val filteredByQuery = if (cleanQuery.isEmpty()) {
             filteredByBucket
         } else {
             filteredByBucket.filter { item ->
-                item.franchise.title.lowercase().contains(cleanQuery)
+                SmartQueryEngine.matchesLocally(cleanQuery, item.franchise.title)
             }
         }
 
@@ -96,6 +104,9 @@ class LibraryViewModel(
             sortMode = sortMode,
             searchQuery = query,
             totalCount = franchises.size,
+            readyCount = readyCount,
+            waitingCount = waitingCount,
+            completedCount = completedCount,
             items = sorted,
         )
     }.stateIn(

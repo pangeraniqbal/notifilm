@@ -166,7 +166,10 @@ class OnboardingViewModel(
     }
 
     private fun loadPreviewForCurrentQueueItem() {
-        val candidate = _uiState.value.activeQueueCandidate ?: return
+        val state = _uiState.value
+        val candidate = state.activeQueueCandidate ?: return
+        val nextCandidate = state.progressQueue.getOrNull(state.currentQueueIndex + 1)
+
         previewJob?.cancel()
         previewJob = viewModelScope.launch {
             val preview = runCatching { repository.buildFranchisePreview(candidate) }.getOrNull()
@@ -175,6 +178,12 @@ class OnboardingViewModel(
                     activePreview = preview,
                     isLoadingPreview = false,
                 )
+            }
+            // Silently prefetch the next item in the queue so transitioning is 0ms instant!
+            if (nextCandidate != null) {
+                launch {
+                    runCatching { repository.buildFranchisePreview(nextCandidate) }
+                }
             }
         }
     }
@@ -212,6 +221,12 @@ class OnboardingViewModel(
                     isLoadingMore = false,
                     hasError = reset && merged.isEmpty(),
                 )
+            }
+
+            // Pre-warm Movie & Series discovery caches quietly after initial Anime load
+            if (reset && state.activeMediaType == MediaType.ANIME && state.selectedGenre == null && state.selectedYear == null) {
+                launch { runCatching { repository.discoverByClues(MediaType.MOVIE) } }
+                launch { runCatching { repository.discoverByClues(MediaType.SERIES) } }
             }
         }
     }

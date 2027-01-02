@@ -37,7 +37,7 @@ class TvMazeClient(
         if (clean.isEmpty()) return emptyList()
         val encoded = URLEncoder.encode(clean, "UTF-8")
         val url = "$BASE_URL/search/shows?q=$encoded"
-        val items = http.getJson(DataSourceId.TVMAZE, url).asArrayOrEmpty()
+        val items = http.getJson(DataSourceId.TVMAZE, url, fastMode = true).asArrayOrEmpty()
 
         return items.take(limit).mapNotNull { el ->
             val wrapper = el.asObjectOrNull() ?: return@mapNotNull null
@@ -197,7 +197,7 @@ class TvMazeClient(
     suspend fun getUpcomingWebSchedule(daysAhead: Int = 14): List<MediaCandidate> {
         val today = LocalDate.now()
         val url = "$BASE_URL/schedule/web?date=$today"
-        val items = http.getJson(DataSourceId.TVMAZE, url).asArrayOrEmpty()
+        val items = http.getJson(DataSourceId.TVMAZE, url, fastMode = true).asArrayOrEmpty()
         val seen = LinkedHashMap<Int, MediaCandidate>()
 
         items.forEach { el ->

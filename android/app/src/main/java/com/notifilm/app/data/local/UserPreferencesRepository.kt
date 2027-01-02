@@ -35,6 +35,7 @@ class UserPreferencesRepository(context: Context) {
         val SYNC_INTERVAL_HOURS = intPreferencesKey("sync_interval_hours")
         val CUSTOM_TMDB_API_KEY = stringPreferencesKey("custom_tmdb_api_key")
         val LAST_GLOBAL_SYNC_EPOCH_MS = longPreferencesKey("last_global_sync_epoch_ms")
+        val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
     }
 
     val preferencesFlow: Flow<UserPreferences> = dataStore.data
@@ -57,6 +58,11 @@ class UserPreferencesRepository(context: Context) {
                 syncIntervalHours = (prefs[Keys.SYNC_INTERVAL_HOURS] ?: 6).coerceIn(1, 24),
                 customTmdbApiKey = prefs[Keys.CUSTOM_TMDB_API_KEY]?.trim().orEmpty(),
                 lastGlobalSyncEpochMs = prefs[Keys.LAST_GLOBAL_SYNC_EPOCH_MS] ?: 0L,
+                recentSearches = prefs[Keys.RECENT_SEARCHES]
+                    ?.split('\n')
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    .orEmpty(),
             )
         }
 
@@ -93,5 +99,23 @@ class UserPreferencesRepository(context: Context) {
 
     suspend fun setLastGlobalSyncEpochMs(epochMs: Long) {
         dataStore.edit { it[Keys.LAST_GLOBAL_SYNC_EPOCH_MS] = epochMs }
+    }
+
+    suspend fun addRecentSearch(query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) return
+        dataStore.edit { prefs ->
+            val current = prefs[Keys.RECENT_SEARCHES]
+                ?.split('\n')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() && !it.equals(clean, ignoreCase = true) }
+                .orEmpty()
+            val updated = (listOf(clean) + current).take(8)
+            prefs[Keys.RECENT_SEARCHES] = updated.joinToString("\n")
+        }
+    }
+
+    suspend fun clearRecentSearches() {
+        dataStore.edit { it.remove(Keys.RECENT_SEARCHES) }
     }
 }

@@ -42,7 +42,7 @@ class JikanClient(
         if (clean.isEmpty()) return emptyList()
         val encoded = URLEncoder.encode(clean, "UTF-8")
         val url = "$BASE_URL/anime?q=$encoded&limit=$limit&sfw=true&order_by=members&sort=desc"
-        val root = http.getJson(DataSourceId.JIKAN_MAL, url).asObjectOrNull() ?: return emptyList()
+        val root = http.getJson(DataSourceId.JIKAN_MAL, url, fastMode = true).asObjectOrNull() ?: return emptyList()
         return root.arr("data").mapNotNull { el ->
             parseAnimeObj(el.asObjectOrNull())?.toCandidate()
         }
@@ -56,7 +56,7 @@ class JikanClient(
 
     suspend fun getUpcomingAnime(limit: Int = 12): List<MediaCandidate> {
         val url = "$BASE_URL/seasons/upcoming?limit=$limit&sfw=true"
-        val root = http.getJson(DataSourceId.JIKAN_MAL, url).asObjectOrNull() ?: return emptyList()
+        val root = http.getJson(DataSourceId.JIKAN_MAL, url, fastMode = true).asObjectOrNull() ?: return emptyList()
         return root.arr("data").mapNotNull { el ->
             parseAnimeObj(el.asObjectOrNull())?.toCandidate()
         }

@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,6 +44,7 @@ import com.notifilm.app.ui.components.NotifilmPoster
 import com.notifilm.app.ui.components.NotifilmPrimaryButton
 import com.notifilm.app.ui.components.NotifilmSecondaryButton
 import com.notifilm.app.ui.components.QuickProgressSheet
+import com.notifilm.app.ui.components.ShimmerPosterGrid
 import com.notifilm.app.ui.theme.NotifilmColors
 import com.notifilm.app.ui.theme.NotifilmRadius
 import com.notifilm.app.ui.viewmodel.OnboardingViewModel
@@ -185,16 +185,10 @@ fun OnboardingScreen(
         ) {
             when {
                 state.isLoading -> {
-                    Box(
+                    ShimmerPosterGrid(
+                        count = 9,
                         modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(
-                            color = NotifilmColors.Primary,
-                            strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(32.dp),
-                        )
-                    }
+                    )
                 }
                 state.hasError -> {
                     Box(

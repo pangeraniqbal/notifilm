@@ -323,7 +323,7 @@ fun SettingsScreen(
                         color = NotifilmColors.TextPrimary,
                     )
                     ReadyStatusLine(
-                        text = "AniList · MyAnimeList · Kitsu · TVMaze · Cinemeta · Wikidata",
+                        text = "AniList · MyAnimeList · Kitsu · IMDb · TVMaze · Cinemeta · Wikidata",
                         maxLines = 3,
                     )
                     Text(

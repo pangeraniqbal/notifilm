@@ -111,16 +111,17 @@ class ScheduleViewModel(
     }
 
     fun refreshPopularUpcoming() {
-        loadPopularUpcoming()
+        loadPopularUpcoming(forceRefresh = true)
     }
 
-    private fun loadPopularUpcoming() {
+    private fun loadPopularUpcoming(forceRefresh: Boolean = false) {
         if (isLoadingPopularFlow.value) return
         viewModelScope.launch {
             isLoadingPopularFlow.value = true
             try {
-                popularFlow.value = runCatching { repository.discoverUpcomingHighlights() }
-                    .getOrElse { emptyList() }
+                popularFlow.value = runCatching {
+                    repository.discoverUpcomingHighlights(forceRefresh = forceRefresh)
+                }.getOrElse { emptyList() }
                 popularLoaded = popularFlow.value.isNotEmpty()
             } finally {
                 isLoadingPopularFlow.value = false

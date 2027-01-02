@@ -20,11 +20,13 @@ import com.notifilm.app.domain.model.TrackedFranchise
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 
 /**
- * Builds complete, chronological watch-order timelines (Season + Canon Movie + Upcoming)
- * by traversing and reconciling multiple trusted upstream APIs.
+ * High-speed watch-order graph builder (Season + Canon Movie + Upcoming).
+ * Uses nested 2-level AniList GraphQL + single batch expansion and parallel cross-checks
+ * with strict interactive preview budgets so QuickProgressSheet opens in ~0.6-1.5s.
  */
 class FranchiseGraphBuilder(
     private val aniListClient: AniListClient,
@@ -40,11 +42,12 @@ class FranchiseGraphBuilder(
         candidate: MediaCandidate,
         nowEpochMs: Long = System.currentTimeMillis(),
         preserveFranchiseId: String? = null,
+        fastPreview: Boolean = false,
     ): TrackedFranchise {
         return when (candidate.mediaType) {
-            MediaType.ANIME -> buildAnimeFranchise(candidate, nowEpochMs, preserveFranchiseId)
-            MediaType.SERIES -> buildSeriesFranchise(candidate, nowEpochMs, preserveFranchiseId)
-            MediaType.MOVIE -> buildMovieFranchise(candidate, nowEpochMs, preserveFranchiseId)
+            MediaType.ANIME -> buildAnimeFranchise(candidate, nowEpochMs, preserveFranchiseId, fastPreview)
+            MediaType.SERIES -> buildSeriesFranchise(candidate, nowEpochMs, preserveFranchiseId, fastPreview)
+            MediaType.MOVIE -> buildMovieFranchise(candidate, nowEpochMs, preserveFranchiseId, fastPreview)
         }
     }
 
@@ -61,8 +64,12 @@ class FranchiseGraphBuilder(
             sources = existing.sources.toSet(),
             externalIds = existing.externalIds,
         )
-        val fresh = buildFromCandidate(candidate, nowEpochMs, preserveFranchiseId = existing.id)
-        // Guard: if all upstream APIs failed (e.g. offline), keep existing entries safely
+        val fresh = buildFromCandidate(
+            candidate = candidate,
+            nowEpochMs = nowEpochMs,
+            preserveFranchiseId = existing.id,
+            fastPreview = false,
+        )
         val reconciledEntries = if (fresh.entries.isNotEmpty()) {
             MultiSourceReconciler.preserveUserProgress(existing.entries, fresh.entries)
         } else {
@@ -80,45 +87,73 @@ class FranchiseGraphBuilder(
     }
 
     // -------------------------------------------------------------------------
-    // 1. ANIME GRAPH BUILDER (AniList + Jikan/MyAnimeList + Kitsu fallback)
+    // 1. ANIME GRAPH BUILDER (1-2 requests total via nested GraphQL + batch id_in)
     // -------------------------------------------------------------------------
     private suspend fun buildAnimeFranchise(
         candidate: MediaCandidate,
         nowEpochMs: Long,
         preserveFranchiseId: String?,
+        fastPreview: Boolean,
     ): TrackedFranchise = supervisorScope {
         val seedAniList = resolveAniListSeed(candidate)
 
         if (seedAniList != null) {
+            // Collect nodes from the 2-level nested response (0 extra HTTP calls!)
             val collected = LinkedHashMap<Int, AniListMediaDetail>()
-            val queue = ArrayDeque<Pair<AniListMediaDetail, Int>>()
-            collected[seedAniList.id] = seedAniList
-            queue.add(seedAniList to 0)
+            val frontierIds = LinkedHashSet<Int>()
 
-            while (queue.isNotEmpty() && collected.size < MAX_ANIME_GRAPH_NODES) {
-                val (current, depth) = queue.removeFirst()
-                if (depth >= MAX_ANIME_GRAPH_DEPTH) continue
-
-                val relevantRelations = current.relations.filter { rel ->
-                    val type = rel.relationType.uppercase()
-                    val fmt = rel.media.format?.uppercase()
-                    val allowedFormat = fmt in ALLOWED_ANIME_FORMATS
-                    if (!allowedFormat) return@filter false
-                    when (type) {
-                        "PREQUEL", "SEQUEL" -> true
-                        "PARENT", "SIDE_STORY" -> fmt == "MOVIE" && rel.media.popularity >= 15_000
-                        else -> false
+            fun absorb(node: AniListMediaDetail, allowFrontier: Boolean) {
+                if (collected.size >= MAX_ANIME_GRAPH_NODES && !collected.containsKey(node.id)) return
+                val existing = collected[node.id]
+                if (existing == null || node.relations.size > existing.relations.size) {
+                    collected[node.id] = node
+                }
+                val relevant = node.relations.filter { isRelevantAnimeRelation(it.relationType, it.media) }
+                for (rel in relevant) {
+                    val child = rel.media
+                    if (!collected.containsKey(child.id) && collected.size < MAX_ANIME_GRAPH_NODES) {
+                        collected[child.id] = child
+                    }
+                    if (child.relations.isNotEmpty()) {
+                        absorb(child, allowFrontier = true)
+                    } else if (allowFrontier && (rel.relationType.equals("PREQUEL", true) || rel.relationType.equals("SEQUEL", true))) {
+                        frontierIds.add(child.id)
                     }
                 }
+            }
 
-                for (rel in relevantRelations) {
-                    val nodeId = rel.media.id
-                    if (!collected.containsKey(nodeId) && collected.size < MAX_ANIME_GRAPH_NODES) {
-                        val detailed = aniListClient.getMediaWithRelations(nodeId) ?: rel.media
-                        collected[nodeId] = detailed
-                        queue.add(detailed to (depth + 1))
-                    }
+            absorb(seedAniList, allowFrontier = true)
+
+            // Expand all remaining frontier tips in ONE SINGLE batch query + parallel Jikan check
+            val batchExpandDeferred = async {
+                val toFetch = frontierIds.filter { id -> collected[id]?.relations.isNullOrEmpty() }.take(8)
+                if (toFetch.isNotEmpty() && collected.size < MAX_ANIME_GRAPH_NODES) {
+                    withTimeoutOrNull(if (fastPreview) 1_800L else 5_000L) {
+                        aniListClient.getMediaBatchWithRelations(toFetch)
+                    }.orEmpty()
+                } else {
+                    emptyList()
                 }
+            }
+
+            val prelimLatestMalId = collected.values
+                .sortedWith(compareBy({ it.startDate.year ?: Int.MAX_VALUE }, { it.id }))
+                .lastOrNull()?.malId ?: seedAniList.malId
+
+            val jikanCrossCheckDeferred = async {
+                if (prelimLatestMalId == null) return@async emptyList<FranchiseEntry>()
+                withTimeoutOrNull(if (fastPreview) 1_600L else 5_000L) {
+                    crossCheckAnimeWithJikan(
+                        malId = prelimLatestMalId,
+                        franchiseId = preserveFranchiseId ?: "anilist:${seedAniList.id}",
+                        baseTitle = cleanAnimeRootTitle(seedAniList.title),
+                        knownMalIds = collected.values.mapNotNull { it.malId }.toSet(),
+                    )
+                }.orEmpty()
+            }
+
+            batchExpandDeferred.await().forEach { expandedNode ->
+                absorb(expandedNode, allowFrontier = false)
             }
 
             val orderedNodes = collected.values.sortedWith(
@@ -179,13 +214,7 @@ class FranchiseGraphBuilder(
                 )
             }
 
-            // Cross-check the latest entry against MyAnimeList (Jikan) to catch newly announced
-            // sequels or more accurate release dates/statuses.
-            val latestMalId = orderedNodes.lastOrNull()?.malId ?: rootNode.malId
-            val malEntries = latestMalId?.let { malId ->
-                crossCheckAnimeWithJikan(malId, franchiseId, baseTitle, orderedNodes.mapNotNull { it.malId }.toSet())
-            }.orEmpty()
-
+            val malEntries = jikanCrossCheckDeferred.await().map { it.copy(franchiseId = franchiseId) }
             val mergedEntries = MultiSourceReconciler.mergeEntries(aniListEntries, malEntries)
             val allSources = buildSet {
                 add(DataSourceId.ANILIST)
@@ -212,7 +241,7 @@ class FranchiseGraphBuilder(
         val malId = candidate.externalIds.malId
         val jikanDetail = malId?.let { jikanClient.getAnimeFull(it) }
         if (jikanDetail != null) {
-            val franchiseId = candidate.canonicalId.ifBlank { "mal:${jikanDetail.malId}" }
+            val franchiseId = preserveFranchiseId ?: candidate.canonicalId.ifBlank { "mal:${jikanDetail.malId}" }
             val entry = FranchiseEntry(
                 id = "$franchiseId:mal_${jikanDetail.malId}",
                 franchiseId = franchiseId,
@@ -245,7 +274,7 @@ class FranchiseGraphBuilder(
 
         val kitsuDetail = candidate.externalIds.kitsuId?.let { kitsuClient.getAnimeById(it) }
         if (kitsuDetail != null) {
-            val franchiseId = candidate.canonicalId.ifBlank { "kitsu:${kitsuDetail.kitsuId}" }
+            val franchiseId = preserveFranchiseId ?: candidate.canonicalId.ifBlank { "kitsu:${kitsuDetail.kitsuId}" }
             val entry = FranchiseEntry(
                 id = "$franchiseId:kitsu_${kitsuDetail.kitsuId}",
                 franchiseId = franchiseId,
@@ -275,7 +304,18 @@ class FranchiseGraphBuilder(
             )
         }
 
-        fallbackSingleEntryFranchise(candidate, nowEpochMs)
+        fallbackSingleEntryFranchise(candidate, nowEpochMs, preserveFranchiseId)
+    }
+
+    private fun isRelevantAnimeRelation(relationType: String, media: AniListMediaDetail): Boolean {
+        val type = relationType.uppercase()
+        val fmt = media.format?.uppercase()
+        if (fmt !in ALLOWED_ANIME_FORMATS) return false
+        return when (type) {
+            "PREQUEL", "SEQUEL" -> true
+            "PARENT", "SIDE_STORY" -> fmt == "MOVIE" && media.popularity >= 15_000
+            else -> false
+        }
     }
 
     private suspend fun resolveAniListSeed(candidate: MediaCandidate): AniListMediaDetail? {
@@ -299,7 +339,6 @@ class FranchiseGraphBuilder(
         val full = jikanClient.getAnimeFull(malId) ?: return emptyList()
         val results = mutableListOf<FranchiseEntry>()
 
-        // Enrich current entry
         results += FranchiseEntry(
             id = "$franchiseId:mal_${full.malId}",
             franchiseId = franchiseId,
@@ -320,7 +359,6 @@ class FranchiseGraphBuilder(
             externalIds = ExternalIds(malId = full.malId),
         )
 
-        // Check if MyAnimeList already lists a Sequel not yet present in AniList
         val missingSequels = full.animeRelations.filter { rel ->
             rel.relation.equals("Sequel", ignoreCase = true) && rel.malId !in knownMalIds
         }.take(2)
@@ -353,14 +391,16 @@ class FranchiseGraphBuilder(
     }
 
     // -------------------------------------------------------------------------
-    // 2. SERIES GRAPH BUILDER (TVMaze + Cinemeta + optional TMDB)
+    // 2. SERIES GRAPH BUILDER (TVMaze + Cinemeta + optional TMDB, parallel)
     // -------------------------------------------------------------------------
     private suspend fun buildSeriesFranchise(
         candidate: MediaCandidate,
         nowEpochMs: Long,
         preserveFranchiseId: String?,
+        fastPreview: Boolean,
     ): TrackedFranchise = supervisorScope {
         val franchiseId = preserveFranchiseId ?: candidate.canonicalId
+        val secondaryTimeout = if (fastPreview) 2_600L else 6_000L
 
         val tvMazeDeferred = async {
             val id = candidate.externalIds.tvMazeId
@@ -370,17 +410,23 @@ class FranchiseGraphBuilder(
         }
 
         val cinemetaDeferred = async {
-            val imdb = candidate.externalIds.imdbId
-                ?: cinemetaClient.search(candidate.title, MediaType.SERIES, limit = 3)
-                    .firstOrNull()?.externalIds?.imdbId
-            imdb?.let { cinemetaClient.getMeta(it, MediaType.SERIES, franchiseId) }
+            withTimeoutOrNull(secondaryTimeout) {
+                val imdb = candidate.externalIds.imdbId
+                    ?: cinemetaClient.search(candidate.title, MediaType.SERIES, limit = 3)
+                        .firstOrNull()?.externalIds?.imdbId
+                imdb?.let { cinemetaClient.getMeta(it, MediaType.SERIES, franchiseId) }
+            }
         }
 
         val tmdbDeferred = async {
             if (!tmdbClient.isConfigured()) return@async null
-            val tmdbId = candidate.externalIds.tmdbId
-                ?: candidate.externalIds.imdbId?.let { tmdbClient.findByImdbId(it)?.takeIf { p -> p.second == MediaType.SERIES }?.first }
-            tmdbId?.let { tmdbClient.getTvShow(it, franchiseId) }
+            withTimeoutOrNull(secondaryTimeout) {
+                val tmdbId = candidate.externalIds.tmdbId
+                    ?: candidate.externalIds.imdbId?.let {
+                        tmdbClient.findByImdbId(it)?.takeIf { p -> p.second == MediaType.SERIES }?.first
+                    }
+                tmdbId?.let { tmdbClient.getTvShow(it, franchiseId) }
+            }
         }
 
         val tvMaze = tvMazeDeferred.await()
@@ -404,7 +450,7 @@ class FranchiseGraphBuilder(
         }.ifEmpty { candidate.sources.toList() }
 
         if (mergedEntries.isEmpty()) {
-            return@supervisorScope fallbackSingleEntryFranchise(candidate, nowEpochMs)
+            return@supervisorScope fallbackSingleEntryFranchise(candidate, nowEpochMs, preserveFranchiseId)
         }
 
         TrackedFranchise(
@@ -422,12 +468,13 @@ class FranchiseGraphBuilder(
     }
 
     // -------------------------------------------------------------------------
-    // 3. MOVIE / SAGA GRAPH BUILDER (TMDB optional + Cinemeta + Wikidata SPARQL)
+    // 3. MOVIE / SAGA GRAPH BUILDER (TMDB optional + Cinemeta + bounded Wikidata)
     // -------------------------------------------------------------------------
     private suspend fun buildMovieFranchise(
         candidate: MediaCandidate,
         nowEpochMs: Long,
         preserveFranchiseId: String?,
+        fastPreview: Boolean,
     ): TrackedFranchise = supervisorScope {
         val franchiseId = preserveFranchiseId ?: candidate.canonicalId
         val today = LocalDate.now()
@@ -448,7 +495,11 @@ class FranchiseGraphBuilder(
         }
 
         val wikidataDeferred = async {
-            resolvedImdb?.let { wikidataClient.findFilmFranchiseByImdbId(it) }.orEmpty()
+            resolvedImdb?.let { imdb ->
+                withTimeoutOrNull(if (fastPreview) 2_400L else 7_000L) {
+                    wikidataClient.findFilmFranchiseByImdbId(imdb)
+                }
+            }.orEmpty()
         }
 
         val tmdb = tmdbDeferred.await()
@@ -457,23 +508,24 @@ class FranchiseGraphBuilder(
 
         var entries = tmdb?.entries.orEmpty()
 
-        // Build saga entries from Wikidata + Cinemeta (works 100% even without a TMDB API Key!)
         if (wikidataFilms.isNotEmpty()) {
-            val enrichedCinemetaByImdb = wikidataFilms
-                .mapNotNull { it.imdbId }
-                .distinct()
-                .take(MAX_WIKIDATA_ENRICH)
-                .map { imdb ->
-                    async {
-                        if (imdb == resolvedImdb && cinemeta != null) {
-                            imdb to cinemeta
-                        } else {
-                            imdb to cinemetaClient.getMeta(imdb, MediaType.MOVIE, franchiseId)
+            val enrichedCinemetaByImdb = withTimeoutOrNull(if (fastPreview) 1_600L else 5_000L) {
+                wikidataFilms
+                    .mapNotNull { it.imdbId }
+                    .distinct()
+                    .take(MAX_WIKIDATA_ENRICH)
+                    .map { imdb ->
+                        async {
+                            if (imdb == resolvedImdb && cinemeta != null) {
+                                imdb to cinemeta
+                            } else {
+                                imdb to cinemetaClient.getMeta(imdb, MediaType.MOVIE, franchiseId)
+                            }
                         }
                     }
-                }
-                .awaitAll()
-                .toMap()
+                    .awaitAll()
+                    .toMap()
+            }.orEmpty()
 
             val wikidataEntries = wikidataFilms.mapIndexed { idx, item ->
                 val meta = item.imdbId?.let { enrichedCinemetaByImdb[it] }
@@ -522,7 +574,7 @@ class FranchiseGraphBuilder(
         }
 
         if (entries.isEmpty()) {
-            return@supervisorScope fallbackSingleEntryFranchise(candidate, nowEpochMs)
+            return@supervisorScope fallbackSingleEntryFranchise(candidate, nowEpochMs, preserveFranchiseId)
         }
 
         val franchiseTitle = tmdb?.title
@@ -570,12 +622,14 @@ class FranchiseGraphBuilder(
     private fun fallbackSingleEntryFranchise(
         candidate: MediaCandidate,
         nowEpochMs: Long,
+        preserveFranchiseId: String?,
     ): TrackedFranchise {
+        val fid = preserveFranchiseId ?: candidate.canonicalId
         val date = ReleaseDateInfo.fromYmd(candidate.releaseYear, null, null)
         val kind = if (candidate.mediaType == MediaType.MOVIE) EntryKind.MOVIE else EntryKind.SEASON
         val entry = FranchiseEntry(
-            id = "${candidate.canonicalId}:primary",
-            franchiseId = candidate.canonicalId,
+            id = "$fid:primary",
+            franchiseId = fid,
             orderIndex = 0,
             title = candidate.title,
             shortLabel = if (kind == EntryKind.MOVIE) candidate.title else "Season 1",
@@ -588,7 +642,7 @@ class FranchiseGraphBuilder(
             externalIds = candidate.externalIds,
         )
         return TrackedFranchise(
-            id = candidate.canonicalId,
+            id = fid,
             title = candidate.title,
             mediaType = candidate.mediaType,
             posterUrl = candidate.posterUrl,
@@ -652,7 +706,6 @@ class FranchiseGraphBuilder(
 
     companion object {
         private const val MAX_ANIME_GRAPH_NODES = 12
-        private const val MAX_ANIME_GRAPH_DEPTH = 4
         private const val MAX_WIKIDATA_ENRICH = 6
         private val ALLOWED_ANIME_FORMATS = setOf("TV", "TV_SHORT", "MOVIE", "ONA", "OVA")
     }

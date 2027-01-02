@@ -8,6 +8,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -27,11 +28,50 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * Per-source coroutine-safe rate limiter to respect public API quotas and avoid HTTP 429 bans.
+ * Lightweight thread-safe in-memory TTL cache to make repeated searches,
+ * filter switches, and previews instantaneous (0 ms).
+ */
+class TimedMemoryCache<K : Any, V : Any>(
+    private val maxEntries: Int = 80,
+    private val ttlMs: Long = 10L * 60L * 1_000L,
+) {
+    private data class CacheEntry<V>(val value: V, val expiresAtMs: Long)
+
+    private val map = LinkedHashMap<K, CacheEntry<V>>(maxEntries, 0.75f, true)
+
+    @Synchronized
+    fun get(key: K): V? {
+        val entry = map[key] ?: return null
+        if (System.currentTimeMillis() > entry.expiresAtMs) {
+            map.remove(key)
+            return null
+        }
+        return entry.value
+    }
+
+    @Synchronized
+    fun put(key: K, value: V, customTtlMs: Long = ttlMs) {
+        map[key] = CacheEntry(value, System.currentTimeMillis() + customTtlMs)
+        if (map.size > maxEntries) {
+            val eldest = map.entries.iterator().next().key
+            map.remove(eldest)
+        }
+    }
+
+    @Synchronized
+    fun clear() {
+        map.clear()
+    }
+}
+
+/**
+ * Per-source coroutine-safe rate limiter tuned for snappy interactive responsiveness
+ * while strictly respecting public API quotas and HTTP 429 Retry-After headers.
  */
 class SourceRateLimiter {
 
@@ -39,13 +79,14 @@ class SourceRateLimiter {
     private val nextAllowedEpochMs = ConcurrentHashMap<DataSourceId, Long>()
 
     private fun minIntervalMs(source: DataSourceId): Long = when (source) {
-        DataSourceId.ANILIST -> 1_100L
-        DataSourceId.JIKAN_MAL -> 420L
-        DataSourceId.KITSU -> 300L
-        DataSourceId.TVMAZE -> 550L
-        DataSourceId.CINEMETA -> 200L
-        DataSourceId.WIKIDATA -> 900L
-        DataSourceId.TMDB -> 120L
+        DataSourceId.IMDB_SUGGEST -> 60L
+        DataSourceId.TMDB -> 90L
+        DataSourceId.CINEMETA -> 120L
+        DataSourceId.TVMAZE -> 160L
+        DataSourceId.KITSU -> 220L
+        DataSourceId.JIKAN_MAL -> 380L
+        DataSourceId.ANILIST -> 450L
+        DataSourceId.WIKIDATA -> 700L
     }
 
     suspend fun <T> withPermit(source: DataSourceId, block: suspend () -> T): T {
@@ -71,6 +112,14 @@ class ResilientHttpClient(
     private val okHttpClient: OkHttpClient,
     private val rateLimiter: SourceRateLimiter,
 ) {
+    private val fastOkHttpClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .callTimeout(5, TimeUnit.SECONDS)
+            .build()
+    }
+
     val json: Json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -81,7 +130,8 @@ class ResilientHttpClient(
         source: DataSourceId,
         url: String,
         headers: Map<String, String> = emptyMap(),
-    ): JsonElement? = executeJson(source) {
+        fastMode: Boolean = false,
+    ): JsonElement? = executeJson(source, fastMode) {
         Request.Builder()
             .url(url)
             .get()
@@ -94,7 +144,8 @@ class ResilientHttpClient(
         url: String,
         bodyJson: String,
         headers: Map<String, String> = emptyMap(),
-    ): JsonElement? = executeJson(source) {
+        fastMode: Boolean = false,
+    ): JsonElement? = executeJson(source, fastMode) {
         Request.Builder()
             .url(url)
             .post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
@@ -105,44 +156,51 @@ class ResilientHttpClient(
 
     private suspend fun executeJson(
         source: DataSourceId,
+        fastMode: Boolean,
         requestBuilder: () -> Request,
     ): JsonElement? = withContext(Dispatchers.IO) {
-        repeat(2) { attempt ->
-            try {
-                val response = rateLimiter.withPermit(source) {
-                    okHttpClient.newCall(requestBuilder()).awaitResponse()
-                }
-                response.use { res ->
-                    val code = res.code
-                    if (code == 429 || code == 503) {
-                        val retryAfter = res.header("Retry-After")?.toLongOrNull() ?: 2L
-                        rateLimiter.backoff(source, retryAfter)
-                        if (attempt == 0 && retryAfter <= 4L) {
-                            delay(retryAfter * 1_000L)
-                            return@repeat
+        val client = if (fastMode) fastOkHttpClient else okHttpClient
+        val maxAttempts = if (fastMode) 1 else 2
+        val totalTimeoutMs = if (fastMode) 4_800L else 14_000L
+
+        withTimeoutOrNull(totalTimeoutMs) {
+            repeat(maxAttempts) { attempt ->
+                try {
+                    val response = rateLimiter.withPermit(source) {
+                        client.newCall(requestBuilder()).awaitResponse()
+                    }
+                    response.use { res ->
+                        val code = res.code
+                        if (code == 429 || code == 503) {
+                            val retryAfter = res.header("Retry-After")?.toLongOrNull() ?: 2L
+                            rateLimiter.backoff(source, retryAfter)
+                            if (!fastMode && attempt == 0 && retryAfter <= 3L) {
+                                delay(retryAfter * 1_000L)
+                                return@repeat
+                            }
+                            return@withTimeoutOrNull null
                         }
-                        return@withContext null
+                        if (!res.isSuccessful) {
+                            return@withTimeoutOrNull null
+                        }
+                        val rawBody = res.body?.string()?.trim().orEmpty()
+                        if (rawBody.isEmpty()) return@withTimeoutOrNull null
+                        return@withTimeoutOrNull runCatching { json.parseToJsonElement(rawBody) }.getOrNull()
                     }
-                    if (!res.isSuccessful) {
-                        return@withContext null
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: IOException) {
+                    if (!fastMode && attempt == 0) {
+                        delay(300L)
+                    } else {
+                        return@withTimeoutOrNull null
                     }
-                    val rawBody = res.body?.string()?.trim().orEmpty()
-                    if (rawBody.isEmpty()) return@withContext null
-                    return@withContext runCatching { json.parseToJsonElement(rawBody) }.getOrNull()
+                } catch (_: Exception) {
+                    return@withTimeoutOrNull null
                 }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: IOException) {
-                if (attempt == 0) {
-                    delay(450L)
-                } else {
-                    return@withContext null
-                }
-            } catch (_: Exception) {
-                return@withContext null
             }
+            null
         }
-        null
     }
 
     companion object {

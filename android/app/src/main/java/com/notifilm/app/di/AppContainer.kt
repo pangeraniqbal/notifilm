@@ -6,6 +6,7 @@ import com.notifilm.app.data.local.NotifilmDatabase
 import com.notifilm.app.data.local.UserPreferencesRepository
 import com.notifilm.app.data.remote.AniListClient
 import com.notifilm.app.data.remote.CinemetaClient
+import com.notifilm.app.data.remote.ImdbSuggestClient
 import com.notifilm.app.data.remote.JikanClient
 import com.notifilm.app.data.remote.KitsuClient
 import com.notifilm.app.data.remote.ResilientHttpClient
@@ -41,6 +42,7 @@ class AppContainer(
         ResilientHttpClient(sharedOkHttpClient, rateLimiter)
     }
 
+    val imdbSuggestClient: ImdbSuggestClient by lazy { ImdbSuggestClient(httpClient) }
     val aniListClient: AniListClient by lazy { AniListClient(httpClient) }
     val jikanClient: JikanClient by lazy { JikanClient(httpClient) }
     val kitsuClient: KitsuClient by lazy { KitsuClient(httpClient) }
@@ -68,6 +70,7 @@ class AppContainer(
             trackedFranchiseDao = database.trackedFranchiseDao(),
             notificationEventDao = database.notificationEventDao(),
             preferencesRepository = preferencesRepository,
+            imdbSuggestClient = imdbSuggestClient,
             aniListClient = aniListClient,
             jikanClient = jikanClient,
             kitsuClient = kitsuClient,

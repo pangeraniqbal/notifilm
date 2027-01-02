@@ -32,11 +32,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,6 +59,7 @@ import com.notifilm.app.domain.model.EntryKind
 import com.notifilm.app.domain.model.EntryReleaseState
 import com.notifilm.app.domain.model.FranchiseEntry
 import com.notifilm.app.domain.model.MediaType
+import com.notifilm.app.ui.components.CountdownBadge
 import com.notifilm.app.ui.components.NotifilmCard
 import com.notifilm.app.ui.components.NotifilmPoster
 import com.notifilm.app.ui.components.QuickProgressSheet
@@ -66,6 +69,7 @@ import com.notifilm.app.ui.viewmodel.FranchiseDetailViewModel
 import com.notifilm.app.ui.viewmodel.rememberAppContainer
 import com.notifilm.app.ui.viewmodel.viewModelFactory
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FranchiseDetailScreen(
     franchiseId: String,
@@ -134,19 +138,24 @@ fun FranchiseDetailScreen(
         )
     }
 
-    LazyColumn(
+    PullToRefreshBox(
+        isRefreshing = state.isSyncing,
+        onRefresh = vm::refreshNow,
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding(),
-        contentPadding = PaddingValues(
-            start = 20.dp,
-            end = 20.dp,
-            top = 8.dp,
-            bottom = 36.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 20.dp,
+                end = 20.dp,
+                top = 8.dp,
+                bottom = 36.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         item {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -244,11 +253,25 @@ fun FranchiseDetailScreen(
                         style = MaterialTheme.typography.headlineMedium,
                         color = NotifilmColors.TextPrimary,
                     )
-                    Text(
-                        text = "$typeLabel · urutan tonton",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = NotifilmColors.TextSecondary,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "$typeLabel · urutan tonton",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = NotifilmColors.TextSecondary,
+                        )
+                        if (franchise.entries.size > 1) {
+                            Text(
+                                text = "Atur cepat",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = NotifilmColors.Primary,
+                                modifier = Modifier.clickable { showQuickProgressSheet = true },
+                            )
+                        }
+                    }
                 }
             }
 
@@ -331,6 +354,7 @@ fun FranchiseDetailScreen(
                     )
                 }
             }
+        }
         }
     }
 }
@@ -460,6 +484,12 @@ private fun WatchOrderEntryRow(
                         style = MaterialTheme.typography.labelMedium,
                         color = NotifilmColors.Primary,
                     )
+                }
+            } else if (!entry.watched && entry.releaseState == EntryReleaseState.UPCOMING_DATED) {
+                val countdown = IndonesianDateFormatter.formatCountdownBadge(entry.releaseDate)
+                if (!countdown.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    CountdownBadge(label = countdown)
                 }
             }
         }

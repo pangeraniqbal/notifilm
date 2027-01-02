@@ -27,7 +27,6 @@ import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -77,6 +76,7 @@ fun HomeScreen(
     onOpenAdd: () -> Unit,
     onOpenOnboarding: () -> Unit,
     onOpenSettings: () -> Unit,
+    onShowMessage: (String) -> Unit,
     onShowUndoMessage: (message: String, onUndo: () -> Unit) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -102,9 +102,17 @@ fun HomeScreen(
         canNotify = granted || NotifilmNotificationHelper.canPostNotifications(context)
     }
 
+    fun triggerManualRefresh() {
+        vm.refreshNow { updates ->
+            onShowMessage(
+                if (updates > 0) "$updates pembaruan rilis ditemukan" else "Semua jadwal sudah terbaru",
+            )
+        }
+    }
+
     PullToRefreshBox(
         isRefreshing = state.isSyncing,
-        onRefresh = vm::refreshNow,
+        onRefresh = ::triggerManualRefresh,
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding(),
@@ -133,7 +141,7 @@ fun HomeScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (state.totalTrackedCount > 0) {
                             IconButton(
-                                onClick = vm::refreshNow,
+                                onClick = ::triggerManualRefresh,
                                 enabled = !state.isSyncing,
                             ) {
                                 if (state.isSyncing) {
@@ -285,6 +293,17 @@ fun HomeScreen(
                         HomeCompactReadyCard(
                             item = item,
                             onClick = { onOpenFranchise(item.franchise.id) },
+                            onQuickWatched = {
+                                val target = item.summary.nextActionableEntry
+                                if (target != null) {
+                                    vm.markEntryWatched(item.franchise.id, target.id, true)
+                                    onShowUndoMessage(
+                                        "${item.franchise.title} · ${target.shortLabel} selesai",
+                                    ) {
+                                        vm.markEntryWatched(item.franchise.id, target.id, false)
+                                    }
+                                }
+                            },
                         )
                     }
                 }
@@ -377,6 +396,7 @@ private fun HomeHeroReadyCard(
 private fun HomeCompactReadyCard(
     item: EvaluatedFranchise,
     onClick: () -> Unit,
+    onQuickWatched: () -> Unit,
 ) {
     NotifilmCard(
         onClick = onClick,
@@ -418,13 +438,14 @@ private fun HomeCompactReadyCard(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(CircleShape)
-                    .background(NotifilmColors.SurfaceElevated),
+                    .background(NotifilmColors.SurfaceElevated)
+                    .clickable(onClick = onQuickWatched),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = NotifilmColors.TextPrimary,
-                    modifier = Modifier.size(22.dp),
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = stringResource(R.string.action_watched),
+                    tint = NotifilmColors.Primary,
+                    modifier = Modifier.size(21.dp),
                 )
             }
         }

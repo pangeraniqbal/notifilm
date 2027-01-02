@@ -10,10 +10,13 @@ import com.notifilm.app.data.local.dao.TrackedFranchiseDao
 import com.notifilm.app.data.local.entity.NotificationEventEntity
 import com.notifilm.app.data.remote.AniListClient
 import com.notifilm.app.data.remote.CinemetaClient
+import com.notifilm.app.data.remote.ImdbSuggestClient
 import com.notifilm.app.data.remote.JikanClient
 import com.notifilm.app.data.remote.KitsuClient
+import com.notifilm.app.data.remote.TimedMemoryCache
 import com.notifilm.app.data.remote.TmdbClient
 import com.notifilm.app.data.remote.TvMazeClient
+import com.notifilm.app.domain.logic.SmartQueryEngine
 import com.notifilm.app.domain.model.EntryReleaseState
 import com.notifilm.app.domain.model.MediaCandidate
 import com.notifilm.app.domain.model.MediaType
@@ -23,16 +26,31 @@ import com.notifilm.app.domain.model.UserPreferences
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
+
+data class SearchStreamUpdate(
+    val results: List<MediaCandidate>,
+    val correctedSuggestion: String?,
+    val isStillEnriching: Boolean,
+)
 
 /**
- * Single offline-first source of truth for UI ViewModels and WorkManager background workers.
+ * High-speed, offline-first repository with progressive streaming search,
+ * multi-layer in-memory TTL caches, and bounded parallel multi-source sync.
  */
 class NotifilmRepository(
     private val trackedFranchiseDao: TrackedFranchiseDao,
     private val notificationEventDao: NotificationEventDao,
     private val preferencesRepository: UserPreferencesRepository,
+    private val imdbSuggestClient: ImdbSuggestClient,
     private val aniListClient: AniListClient,
     private val jikanClient: JikanClient,
     private val kitsuClient: KitsuClient,
@@ -41,6 +59,10 @@ class NotifilmRepository(
     private val tmdbClient: TmdbClient,
     private val graphBuilder: FranchiseGraphBuilder,
 ) {
+    private val searchCache = TimedMemoryCache<String, List<MediaCandidate>>(maxEntries = 60, ttlMs = 10L * 60L * 1_000L)
+    private val discoverCache = TimedMemoryCache<String, List<MediaCandidate>>(maxEntries = 48, ttlMs = 15L * 60L * 1_000L)
+    private val previewCache = TimedMemoryCache<String, TrackedFranchise>(maxEntries = 40, ttlMs = 10L * 60L * 1_000L)
+    private val upcomingCache = TimedMemoryCache<String, List<MediaCandidate>>(maxEntries = 4, ttlMs = 15L * 60L * 1_000L)
 
     val preferencesFlow: Flow<UserPreferences> = preferencesRepository.preferencesFlow
 
@@ -58,93 +80,243 @@ class NotifilmRepository(
         trackedFranchiseDao.observeTrackedIds().map { it.toSet() }
 
     /**
-     * Multi-source parallel search across up to 6 APIs with automatic deduplication & ranking.
+     * Progressive streaming smart search:
+     * - Returns cached results in 0ms when available
+     * - Streams ultra-fast sources (IMDb Suggest ~100ms, AniList ~250ms, TVMaze ~250ms) IMMEDIATELY
+     *   without waiting for slower enrichment APIs (Jikan/Cinemeta)
+     * - Automatically expands abbreviations & corrects typos ("jjk", "attak on ttan", "spidrman")
+     * - Applies fuzzy prefix & typo-tolerant ranking on every emission
      */
-    suspend fun searchCatalog(
-        query: String,
+    fun searchCatalogStream(
+        rawQuery: String,
         mediaTypeFilter: MediaType? = null,
-    ): List<MediaCandidate> = supervisorScope {
-        val clean = query.trim()
-        if (clean.length < 2) return@supervisorScope emptyList()
+    ): Flow<SearchStreamUpdate> = channelFlow {
+        val clean = rawQuery.trim()
+        if (clean.isEmpty()) {
+            send(SearchStreamUpdate(emptyList(), correctedSuggestion = null, isStillEnriching = false))
+            return@channelFlow
+        }
 
-        val jobs = buildList {
-            if (mediaTypeFilter == null || mediaTypeFilter == MediaType.ANIME) {
-                add(async { aniListClient.searchAnime(clean) })
-                add(async { jikanClient.searchAnime(clean) })
-                add(async { kitsuClient.searchAnime(clean) })
+        val expandedQuery = SmartQueryEngine.resolveExpandedOrCorrectedQuery(clean)
+        val cacheKey = "${clean.lowercase()}|${mediaTypeFilter?.name ?: "ALL"}"
+        searchCache.get(cacheKey)?.let { cached ->
+            send(SearchStreamUpdate(cached, correctedSuggestion = expandedQuery, isStillEnriching = false))
+            return@channelFlow
+        }
+
+        val mergeMutex = Mutex()
+        val accumulatedBatches = mutableListOf<List<MediaCandidate>>()
+        var latestRanked: List<MediaCandidate> = emptyList()
+
+        suspend fun emitBatch(batch: List<MediaCandidate>) {
+            if (batch.isEmpty()) return
+            val snapshot = mergeMutex.withLock {
+                accumulatedBatches.add(batch)
+                val merged = MultiSourceReconciler.mergeCandidates(accumulatedBatches)
+                val filtered = if (mediaTypeFilter == null) {
+                    merged
+                } else {
+                    merged.filter { it.mediaType == mediaTypeFilter }
+                }
+                latestRanked = SmartQueryEngine.rankCandidates(clean, expandedQuery, filtered)
+                latestRanked
             }
-            if (mediaTypeFilter == null || mediaTypeFilter == MediaType.SERIES) {
-                add(async { tvMazeClient.searchShows(clean) })
-                add(async { cinemetaClient.search(clean, MediaType.SERIES) })
+            send(
+                SearchStreamUpdate(
+                    results = snapshot,
+                    correctedSuggestion = expandedQuery,
+                    isStillEnriching = true,
+                ),
+            )
+        }
+
+        val tmdbReady = tmdbClient.isConfigured()
+        val searchTerms = listOfNotNull(clean, expandedQuery).distinct()
+
+        supervisorScope {
+            // Wave 1: Ultra-fast primary autocomplete sources (streamed independently as each finishes)
+            val wave1Jobs = buildList {
+                // IMDb Suggest CDN (~80-150ms) — handles typos & incomplete prefixes for Movie/Series
+                if (mediaTypeFilter != MediaType.ANIME) {
+                    searchTerms.forEach { term ->
+                        add(
+                            launch {
+                                val res = imdbSuggestClient.suggest(term, mediaTypeFilter)
+                                emitBatch(res)
+                            },
+                        )
+                    }
+                }
+                // AniList GraphQL (~250ms) — fast Anime search
+                if (mediaTypeFilter == null || mediaTypeFilter == MediaType.ANIME) {
+                    searchTerms.forEach { term ->
+                        add(
+                            launch {
+                                val res = aniListClient.searchAnime(term, perPage = 12)
+                                emitBatch(res)
+                            },
+                        )
+                    }
+                }
+                // TVMaze (~250ms) — native typo-tolerant Series search
+                if (mediaTypeFilter == null || mediaTypeFilter == MediaType.SERIES) {
+                    add(
+                        launch {
+                            val res = tvMazeClient.searchShows(expandedQuery ?: clean)
+                            emitBatch(res)
+                        },
+                    )
+                }
+                // Optional TMDB if configured
+                if (tmdbReady && mediaTypeFilter != MediaType.ANIME) {
+                    add(
+                        launch {
+                            val res = tmdbClient.searchMulti(expandedQuery ?: clean)
+                            emitBatch(res)
+                        },
+                    )
+                }
             }
-            if (mediaTypeFilter == null || mediaTypeFilter == MediaType.MOVIE) {
-                add(async { cinemetaClient.search(clean, MediaType.MOVIE) })
+
+            // Wave 2: Secondary enrichment APIs with tight time budget so spinner never hangs
+            val wave2Jobs = buildList {
+                if (clean.length >= 3 && (mediaTypeFilter == null || mediaTypeFilter == MediaType.ANIME)) {
+                    add(
+                        launch {
+                            val res = withTimeoutOrNull(2_800L) {
+                                jikanClient.searchAnime(expandedQuery ?: clean, limit = 8)
+                            }.orEmpty()
+                            emitBatch(res)
+                        },
+                    )
+                }
+                if (clean.length >= 3 && mediaTypeFilter != MediaType.ANIME) {
+                    if (mediaTypeFilter == null || mediaTypeFilter == MediaType.MOVIE) {
+                        add(
+                            launch {
+                                val res = withTimeoutOrNull(2_500L) {
+                                    cinemetaClient.search(expandedQuery ?: clean, MediaType.MOVIE, limit = 8)
+                                }.orEmpty()
+                                emitBatch(res)
+                            },
+                        )
+                    }
+                    if (mediaTypeFilter == null || mediaTypeFilter == MediaType.SERIES) {
+                        add(
+                            launch {
+                                val res = withTimeoutOrNull(2_500L) {
+                                    cinemetaClient.search(expandedQuery ?: clean, MediaType.SERIES, limit = 8)
+                                }.orEmpty()
+                                emitBatch(res)
+                            },
+                        )
+                    }
+                }
             }
-            if (mediaTypeFilter != MediaType.ANIME && tmdbClient.isConfigured()) {
-                add(
-                    async {
-                        val all = tmdbClient.searchMulti(clean)
-                        if (mediaTypeFilter == null) all else all.filter { it.mediaType == mediaTypeFilter }
-                    },
-                )
+
+            wave1Jobs.forEach { it.join() }
+            wave2Jobs.forEach { it.join() }
+
+            // Kitsu fallback ONLY if anime search yielded zero results
+            if (latestRanked.isEmpty() && (mediaTypeFilter == null || mediaTypeFilter == MediaType.ANIME)) {
+                val kitsuFallback = withTimeoutOrNull(2_500L) {
+                    kitsuClient.searchAnime(expandedQuery ?: clean, limit = 8)
+                }.orEmpty()
+                emitBatch(kitsuFallback)
             }
         }
 
-        val results = jobs.awaitAll()
-        MultiSourceReconciler.mergeCandidates(results)
+        if (latestRanked.isNotEmpty()) {
+            searchCache.put(cacheKey, latestRanked)
+        }
+        send(
+            SearchStreamUpdate(
+                results = latestRanked,
+                correctedSuggestion = expandedQuery,
+                isStillEnriching = false,
+            ),
+        )
+    }
+
+    suspend fun recordSearchQuery(query: String) {
+        preferencesRepository.addRecentSearch(query)
+    }
+
+    suspend fun clearSearchHistory() {
+        preferencesRepository.clearRecentSearches()
     }
 
     /**
-     * Visual discovery for "Pernah nonton yang mana?" (Screen 1) & "Lupa judulnya?" (Screen 6).
+     * Visual discovery for "Pernah nonton yang mana?" & "Lupa judulnya?" with 15-min memory cache.
      */
     suspend fun discoverByClues(
         mediaType: MediaType,
         genreIndonesian: String? = null,
         year: Int? = null,
         page: Int = 1,
-    ): List<MediaCandidate> = supervisorScope {
-        val lists = when (mediaType) {
-            MediaType.ANIME -> listOf(
-                async { aniListClient.discoverAnime(genreIndonesian = genreIndonesian, year = year, page = page) },
-            ).awaitAll()
+    ): List<MediaCandidate> {
+        val cacheKey = "${mediaType.name}|${genreIndonesian.orEmpty()}|${year ?: "ALL"}|$page"
+        discoverCache.get(cacheKey)?.let { return it }
 
-            MediaType.MOVIE -> listOf(
-                async { tmdbClient.discover(MediaType.MOVIE, genreIndonesian = genreIndonesian, year = year, page = page) },
-                async { cinemetaClient.discover(MediaType.MOVIE, genreIndonesian = genreIndonesian, year = year) },
-            ).awaitAll()
+        val result = supervisorScope {
+            val lists = when (mediaType) {
+                MediaType.ANIME -> listOf(
+                    async { aniListClient.discoverAnime(genreIndonesian = genreIndonesian, year = year, page = page) },
+                ).awaitAll()
 
-            MediaType.SERIES -> listOf(
-                async { tmdbClient.discover(MediaType.SERIES, genreIndonesian = genreIndonesian, year = year, page = page) },
-                async { cinemetaClient.discover(MediaType.SERIES, genreIndonesian = genreIndonesian, year = year) },
-            ).awaitAll()
+                MediaType.MOVIE -> listOf(
+                    async { tmdbClient.discover(MediaType.MOVIE, genreIndonesian = genreIndonesian, year = year, page = page) },
+                    async { cinemetaClient.discover(MediaType.MOVIE, genreIndonesian = genreIndonesian, year = year) },
+                ).awaitAll()
+
+                MediaType.SERIES -> listOf(
+                    async { tmdbClient.discover(MediaType.SERIES, genreIndonesian = genreIndonesian, year = year, page = page) },
+                    async { cinemetaClient.discover(MediaType.SERIES, genreIndonesian = genreIndonesian, year = year) },
+                ).awaitAll()
+            }
+            MultiSourceReconciler.mergeCandidates(lists)
         }
-        MultiSourceReconciler.mergeCandidates(lists)
+
+        if (result.isNotEmpty()) {
+            discoverCache.put(cacheKey, result)
+        }
+        return result
     }
 
     /**
-     * Popular upcoming releases across Anime & Series for the optional Schedule discovery toggle.
+     * Popular upcoming releases across Anime & Series (cached 15 min, bounded timeouts).
      */
-    suspend fun discoverUpcomingHighlights(): List<MediaCandidate> = supervisorScope {
-        val lists = listOf(
-            async { aniListClient.getUpcomingPopularAnime() },
-            async { jikanClient.getUpcomingAnime() },
-            async { tvMazeClient.getUpcomingWebSchedule() },
-        ).awaitAll()
-        MultiSourceReconciler.mergeCandidates(lists)
+    suspend fun discoverUpcomingHighlights(forceRefresh: Boolean = false): List<MediaCandidate> {
+        val key = "popular_upcoming"
+        if (!forceRefresh) {
+            upcomingCache.get(key)?.let { return it }
+        }
+        val merged = supervisorScope {
+            val lists = listOf(
+                async { withTimeoutOrNull(3_500L) { aniListClient.getUpcomingPopularAnime() }.orEmpty() },
+                async { withTimeoutOrNull(3_500L) { jikanClient.getUpcomingAnime() }.orEmpty() },
+                async { withTimeoutOrNull(3_500L) { tvMazeClient.getUpcomingWebSchedule() }.orEmpty() },
+            ).awaitAll()
+            MultiSourceReconciler.mergeCandidates(lists)
+        }
+        if (merged.isNotEmpty()) {
+            upcomingCache.put(key, merged)
+        }
+        return merged
     }
 
     /**
-     * Fetches full chronological watch-order timeline for the Quick Progress picker ("Sampai mana?").
+     * Fetches fast chronological watch-order timeline for QuickProgressSheet (with 10-min cache).
      */
     suspend fun buildFranchisePreview(candidate: MediaCandidate): TrackedFranchise {
-        return graphBuilder.buildFromCandidate(candidate)
+        previewCache.get(candidate.canonicalId)?.let { return it }
+        val built = graphBuilder.buildFromCandidate(candidate, fastPreview = true)
+        previewCache.put(candidate.canonicalId, built)
+        return built
     }
 
     /**
-     * Persists a TrackedFranchise with the user's chosen progress:
-     * - lastWatchedOrderIndex == null -> "Belum mulai (Ingin ditonton)"
-     * - lastWatchedOrderIndex >= 0 -> marks all released entries up to that index as watched
-     * - progressUncertain == true -> user tapped "Saya lupa" and chose to decide later
+     * Persists a TrackedFranchise with the user's chosen progress.
      */
     suspend fun saveFranchiseWithProgress(
         preview: TrackedFranchise,
@@ -237,9 +409,6 @@ class NotifilmRepository(
         notificationEventDao.deleteForFranchise(franchiseId)
     }
 
-    /**
-     * Refreshes a single franchise against all active sources and returns newly detected release events.
-     */
     suspend fun syncSingleFranchise(franchiseId: String): List<SyncChange> {
         val existing = trackedFranchiseDao.getByIdWithEntries(franchiseId)
             ?.let(LocalEntityMappers::toDomain) ?: return emptyList()
@@ -251,7 +420,7 @@ class NotifilmRepository(
     }
 
     /**
-     * Syncs all tracked franchises (skips if synced recently unless force == true).
+     * Syncs all tracked franchises with bounded 3x parallelism so manual & background syncs finish fast.
      */
     suspend fun syncAllFranchises(force: Boolean = false): List<SyncChange> {
         val prefs = preferencesRepository.current()
@@ -261,29 +430,37 @@ class NotifilmRepository(
         }
 
         val allTracked = trackedFranchiseDao.getAllWithEntries().map(LocalEntityMappers::toDomain)
-        val allChanges = mutableListOf<SyncChange>()
-        var syncedCount = 0
-
-        for (franchise in allTracked) {
-            val updated = runCatching { graphBuilder.refreshTracked(franchise, now) }.getOrNull()
-                ?: continue
-            if (updated.lastSyncedEpochMs == now) {
-                syncedCount++
-            }
-            val (franchiseEntity, entryEntities) = LocalEntityMappers.toEntity(updated)
-            trackedFranchiseDao.replaceFranchiseAndEntries(franchiseEntity, entryEntities)
-            allChanges += MultiSourceReconciler.detectSyncChanges(
-                previous = franchise,
-                updated = updated,
-                preferenceMode = prefs.notificationMode,
-            )
+        if (allTracked.isEmpty()) {
+            preferencesRepository.setLastGlobalSyncEpochMs(now)
+            return emptyList()
         }
 
-        if (allTracked.isEmpty() || syncedCount > 0) {
+        val semaphore = Semaphore(permits = 3)
+        val results = supervisorScope {
+            allTracked.map { franchise ->
+                async {
+                    semaphore.withPermit {
+                        val updated = runCatching { graphBuilder.refreshTracked(franchise, now) }.getOrNull()
+                            ?: return@withPermit null
+                        val (franchiseEntity, entryEntities) = LocalEntityMappers.toEntity(updated)
+                        trackedFranchiseDao.replaceFranchiseAndEntries(franchiseEntity, entryEntities)
+                        val changes = MultiSourceReconciler.detectSyncChanges(
+                            previous = franchise,
+                            updated = updated,
+                            preferenceMode = prefs.notificationMode,
+                        )
+                        (updated.lastSyncedEpochMs == now) to changes
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+
+        val syncedCount = results.count { it.first }
+        if (syncedCount > 0) {
             preferencesRepository.setLastGlobalSyncEpochMs(now)
         }
         notificationEventDao.pruneOlderThan(now - NOTIFICATION_HISTORY_RETENTION_MS)
-        return allChanges
+        return results.flatMap { it.second }
     }
 
     suspend fun shouldDispatchNotification(eventKey: String): Boolean =

@@ -223,6 +223,7 @@ fun NotifilmApp(
                             onOpenSettings = {
                                 navController.navigate(NotifilmRoute.Settings)
                             },
+                            onShowMessage = ::showToastMessage,
                             onShowUndoMessage = ::showUndoMessage,
                         )
                     }

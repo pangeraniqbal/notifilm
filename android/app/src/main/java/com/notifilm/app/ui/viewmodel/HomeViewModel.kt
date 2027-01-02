@@ -78,18 +78,20 @@ class HomeViewModel(
         triggerForegroundSync(force = false)
     }
 
-    fun refreshNow() {
-        triggerForegroundSync(force = true)
+    fun refreshNow(onFinished: (Int) -> Unit = {}) {
+        triggerForegroundSync(force = true, onFinished = onFinished)
     }
 
-    private fun triggerForegroundSync(force: Boolean) {
+    private fun triggerForegroundSync(force: Boolean, onFinished: ((Int) -> Unit)? = null) {
         if (isSyncingFlow.value) return
         viewModelScope.launch {
             isSyncingFlow.value = true
+            var changesCount = 0
             try {
-                repository.syncAllFranchises(force = force)
+                changesCount = repository.syncAllFranchises(force = force).size
             } finally {
                 isSyncingFlow.value = false
+                onFinished?.invoke(changesCount)
             }
         }
     }
