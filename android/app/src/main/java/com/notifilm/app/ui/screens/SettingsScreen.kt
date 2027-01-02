@@ -1,9 +1,5 @@
 package com.notifilm.app.ui.screens
 
-import android.Manifest
-import android.content.Intent
-import android.os.Build
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -49,7 +45,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.notifilm.app.BuildConfig
@@ -65,7 +60,6 @@ import com.notifilm.app.ui.theme.NotifilmRadius
 import com.notifilm.app.ui.viewmodel.SettingsViewModel
 import com.notifilm.app.ui.viewmodel.rememberAppContainer
 import com.notifilm.app.ui.viewmodel.viewModelFactory
-import com.notifilm.app.worker.NotifilmNotificationHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -92,27 +86,6 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
 
     var tmdbInput by remember { mutableStateOf("") }
-    var notificationsEnabled by remember {
-        mutableStateOf(NotifilmNotificationHelper.canPostNotifications(context))
-    }
-    var permissionRequestedOnce by remember { mutableStateOf(false) }
-
-    LifecycleResumeEffect(Unit) {
-        notificationsEnabled = NotifilmNotificationHelper.canPostNotifications(context)
-        onPauseOrDispose {}
-    }
-
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        permissionRequestedOnce = true
-        notificationsEnabled = granted || NotifilmNotificationHelper.canPostNotifications(context)
-        if (notificationsEnabled) {
-            onShowMessage("Notifikasi Notifilm aktif")
-        } else {
-            onShowMessage("Izin notifikasi belum aktif — ketuk lagi untuk buka Pengaturan")
-        }
-    }
     LaunchedEffect(prefs.customTmdbApiKey) {
         if (tmdbInput.isEmpty() && prefs.customTmdbApiKey.isNotEmpty()) {
             tmdbInput = prefs.customTmdbApiKey
@@ -198,52 +171,6 @@ fun SettingsScreen(
             }
         }
 
-        // Notification status & sample test
-        item {
-            NotifilmCard {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Status Notifikasi",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = NotifilmColors.TextPrimary,
-                    )
-                    if (notificationsEnabled) {
-                        ReadyStatusLine(text = "Notifikasi rilis aktif di perangkat ini")
-                        NotifilmSecondaryButton(
-                            text = "Kirim contoh notifikasi",
-                            onClick = {
-                                scope.launch {
-                                    val sent = NotifilmNotificationHelper.showSampleTestNotification(context)
-                                    onShowMessage(
-                                        if (sent) "Contoh notifikasi dikirim" else "Aktifkan izin notifikasi terlebih dahulu",
-                                    )
-                                }
-                            },
-                        )
-                    } else {
-                        Text(
-                            text = "Aktifkan agar Notifilm bisa mengabari begitu lanjutan rilis.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NotifilmColors.TextSecondary,
-                        )
-                        NotifilmPrimaryButton(
-                            text = "Aktifkan notifikasi",
-                            onClick = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !permissionRequestedOnce) {
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
-                                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                    }
-                                    runCatching { context.startActivity(intent) }
-                                }
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
         // Notification readiness preference
         item {
             NotifilmCard {
@@ -312,27 +239,27 @@ fun SettingsScreen(
             }
         }
 
-        // Multi-source status + Optional TMDB key
+        // Multi-source & TMDB API Key
         item {
             val tmdbActive = vm.hasBuiltInTmdbKey || prefs.customTmdbApiKey.isNotBlank()
             NotifilmCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Sumber Data Multi-Source",
+                        text = "Sumber Data",
                         style = MaterialTheme.typography.titleSmall,
                         color = NotifilmColors.TextPrimary,
                     )
                     ReadyStatusLine(
-                        text = "AniList · MyAnimeList · Kitsu · IMDb · TVMaze · Cinemeta · Wikidata",
+                        text = if (tmdbActive) {
+                            "AniList · MyAnimeList · Kitsu · IMDb · TVMaze · Cinemeta · Wikidata · TMDB"
+                        } else {
+                            "AniList · MyAnimeList · Kitsu · IMDb · TVMaze · Cinemeta · Wikidata"
+                        },
                         maxLines = 3,
                     )
                     Text(
-                        text = if (tmdbActive) {
-                            "TMDB tambahan: Aktif"
-                        } else {
-                            "TMDB API Key (opsional — tanpa key aplikasi tetap bekerja penuh)"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "TMDB API Key",
+                        style = MaterialTheme.typography.labelLarge,
                         color = NotifilmColors.TextSecondary,
                     )
                     BasicTextField(
@@ -355,7 +282,7 @@ fun SettingsScreen(
                             ) {
                                 if (tmdbInput.isEmpty()) {
                                     Text(
-                                        text = "Tempel TMDB API Key (opsional)…",
+                                        text = "Tempel TMDB API Key…",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = NotifilmColors.TextMuted,
                                     )
@@ -369,7 +296,7 @@ fun SettingsScreen(
                         onClick = {
                             vm.saveCustomTmdbApiKey(tmdbInput) {
                                 onShowMessage(
-                                    if (tmdbInput.isBlank()) "TMDB Key dikosongkan" else "TMDB Key disimpan",
+                                    if (tmdbInput.isBlank()) "TMDB Key dihapus" else "TMDB Key disimpan",
                                 )
                             }
                         },

@@ -1,0 +1,22 @@
+# Gradle
+.gradle/
+build/
+app/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Local configuration
+local.properties
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing keys & secrets (keep bundled project signing keystore for consistent in-place updates)
+*.jks
+*.keystore
+!app/notifilm-signing.jks
+secrets.properties

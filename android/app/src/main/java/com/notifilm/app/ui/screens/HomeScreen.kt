@@ -27,7 +27,6 @@ import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -139,26 +138,6 @@ fun HomeScreen(
                         color = NotifilmColors.TextPrimary,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (state.totalTrackedCount > 0) {
-                            IconButton(
-                                onClick = ::triggerManualRefresh,
-                                enabled = !state.isSyncing,
-                            ) {
-                                if (state.isSyncing) {
-                                    CircularProgressIndicator(
-                                        color = NotifilmColors.Primary,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = stringResource(R.string.action_refresh),
-                                        tint = NotifilmColors.TextSecondary,
-                                    )
-                                }
-                            }
-                        }
                         IconButton(onClick = onOpenOnboarding) {
                             Icon(
                                 imageVector = Icons.Outlined.AutoAwesome,

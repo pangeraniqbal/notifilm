@@ -50,13 +50,13 @@ jobs:
         id: version
         shell: bash
         run: |
-          VERSION_CODE="${{ github.run_number }}"
+          VERSION_CODE=$((1000 + ${{ github.run_number }}))
           if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.version_name }}" ]]; then
             RAW_VER="${{ inputs.version_name }}"
           elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             RAW_VER="${GITHUB_REF_NAME}"
           else
-            RAW_VER="1.0.${VERSION_CODE}"
+            RAW_VER="1.0.${{ github.run_number }}"
           fi
           RAW_VER="${RAW_VER#v}"
           VERSION_NAME="$(printf '%s' "$RAW_VER" | tr -c 'A-Za-z0-9._-' '-' | sed 's/^-*//;s/-*$//')"
@@ -82,7 +82,7 @@ jobs:
             echo "Using custom release signing keystore from GitHub Secrets."
           else
             echo "store_file=" >> "$GITHUB_OUTPUT"
-            echo "No custom release keystore configured; using installable fallback signing."
+            echo "Using consistent bundled project keystore (android/app/notifilm-signing.jks) for seamless in-place updates."
           fi
 
       - name: Run unit tests

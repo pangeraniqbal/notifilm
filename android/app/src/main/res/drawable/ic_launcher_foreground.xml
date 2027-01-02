@@ -4,16 +4,29 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Rounded play card representing film continuation -->
+    <!--
+        Centered geometric Notifilm "N" mark (exact center 54,54; fits cleanly inside 66dp safe circle):
+        - Left & right rounded pillars represent consecutive story chapters/frames
+        - Forward diagonal ribbon connects them ("lanjut / continue")
+        - Top-right Mint Green dot crowns the right pillar (ready-to-watch release alert)
+    -->
+    <!-- Left vertical pillar (x: 34..45, y: 30..78) -->
     <path
         android:fillColor="#BDB8FF"
-        android:pathData="M34,34C34,30.69 36.69,28 40,28H64C67.31,28 70,30.69 70,34V74C70,77.31 67.31,80 64,80H40C36.69,80 34,77.31 34,74V34Z" />
-    <!-- Subtle inner film cut-out play symbol -->
+        android:pathData="M34,35.5C34,32.46 36.46,30 39.5,30C42.54,30 45,32.46 45,35.5V72.5C45,75.54 42.54,78 39.5,78C36.46,78 34,75.54 34,72.5V35.5Z" />
+
+    <!-- Right vertical pillar stopping cleanly beneath the release dot (x: 63..74, y: 45..78) -->
     <path
-        android:fillColor="#141629"
-        android:pathData="M47,44.5C47,43.1 48.54,42.24 49.74,42.96L61.2,49.86C62.36,50.56 62.36,52.24 61.2,52.94L49.74,59.84C48.54,60.56 47,59.7 47,58.3V44.5Z" />
-    <!-- Mint notification readiness dot -->
+        android:fillColor="#BDB8FF"
+        android:pathData="M63,50.5C63,47.46 65.46,45 68.5,45C71.54,45 74,47.46 74,50.5V72.5C74,75.54 71.54,78 68.5,78C65.46,78 63,75.54 63,72.5V50.5Z" />
+
+    <!-- Forward diagonal ribbon connecting (39.5, 35.5) -> (68.5, 72.5) -->
+    <path
+        android:fillColor="#E3E0FF"
+        android:pathData="M35.2,38.9C33.3,36.5 33.7,33.0 36.1,31.2C38.5,29.3 42.0,29.7 43.8,32.1L72.8,69.1C74.7,71.5 74.3,75.0 71.9,76.8C69.5,78.7 66.0,78.3 64.2,75.9L35.2,38.9Z" />
+
+    <!-- Mint Green notification dot aligned with top of left pillar & right edge (center 68.5, 35.5) -->
     <path
         android:fillColor="#6EE7A6"
-        android:pathData="M71,35m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
+        android:pathData="M68.5,35.5m-5.8,0a5.8,5.8 0,1 1,11.6 0a5.8,5.8 0,1 1,-11.6 0" />
 </vector>

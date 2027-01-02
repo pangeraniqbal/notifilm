@@ -27,12 +27,12 @@ Notifilm menjawab semuanya dalam 2 detik saat membuka aplikasi: **mana yang siap
    - Daftar ***Segera rilis*** terurut kronologis dengan countdown Bahasa Indonesia (`Hari ini`, `Besok`, `8 hari`, `±3 bln`).
    - **Pull-to-Refresh** untuk sinkronisasi realtime instan.
 4. **Detail & Urutan Tonton Kronologis**
-   - Menggabungkan Season & Film Kanon dalam satu timeline berurutan (`✓` Sudah ditonton, `▷` Belum ditonton / Sedang tayang, `📅` Tanggal rilis, `🔔` Lanjutan diumumkan).
-   - 1-tap toggle status, kontrol progres episode ringkas (`Ep X/Y +1`), toggle `Ingatkan saat rilis`, dan transparansi sumber data.
+   - Menggabungkan Season & Film Kanon dalam satu timeline berurutan (`✓` Sudah ditonton, `▷` Belum ditonton / Sedang tayang, `📅` Tanggal rilis + countdown, `🔔` Lanjutan diumumkan).
+   - 1-tap toggle status, kontrol episode `− / +`, tekan-tahan (*long-press*) untuk **"Tandai selesai sampai sini"** atau **"Lewati bagian ini"** (misal OVA/spin-off), Pull-to-Refresh, toggle `Ingatkan saat rilis`, dan transparansi sumber data.
 5. **Jadwal Rilis per Bulan**
-   - Mengelompokkan rilis koleksimu per bulan (`Januari 2027`, `April 2027`, …) + bagian *Belum ada tanggal*, dilengkapi tab opsional *Populer mendatang*.
-6. **Pencarian Multi-Source & Mode *"Lupa judulnya?"***
-   - Pencarian judul real-time lintas 6–7 sumber dengan deduplikasi otomatis.
+   - Mengelompokkan rilis koleksimu per bulan (`Januari 2027`, `April 2027`, …) + bagian *Belum ada tanggal*, mendukung Pull-to-Refresh dan tab opsional *Populer mendatang*.
+6. **Pencarian Pintar (*Smart Search*) & Mode *"Lupa judulnya?"***
+   - **Prediksi instan (0 ms)** dari huruf pertama, dukungan singkatan populer (`jjk`, `aot`, `kny`, `tlou`, `mcu`, dll), **toleransi typo** (Damerau-Levenshtein + chip *"Maksudmu: …?"*), riwayat pencarian cepat, dan hasil **streaming progresif** lintas 7–8 sumber tanpa menunggu API yang lambat.
    - Jika lupa judul, pilih jenis cerita + perkiraan tahun → tampil grid poster visual.
 7. **Koleksiku & Cadangan Offline**
    - Filter `Semua`, `Siap`, `Menunggu`, `Tamat`, pencarian lokal, urutan, serta **Ekspor / Impor Cadangan (`.json`)** tanpa perlu akun/login.
@@ -43,11 +43,12 @@ Notifilm menjawab semuanya dalam 2 detik saat membuka aplikasi: **mana yang siap
 
 ## Sumber Data Multi-Source (Berjalan Penuh Tanpa API Key)
 
-Notifilm menggabungkan dan memverifikasi silang data dari **7 sumber terpercaya**:
+Notifilm menggabungkan dan memverifikasi silang data dari **8 sumber terpercaya**:
 
 | Sumber | Fokus Data | Butuh API Key? | Peran di Notifilm |
 |---|---|---|---|
-| **AniList GraphQL** | Anime (TV, Movie, OVA, ONA) | Tidak (Gratis) | Primer anime: jadwal tayang realtime (`nextAiringEpisode`), graf prequel/sequel/movie, dan discovery poster. |
+| **IMDb Suggest CDN** | Film, Serial, Drakor, Anime Populer | Tidak (Gratis) | Autocomplete ultra-cepat (<150 ms), toleran typo & prefix tidak lengkap. |
+| **AniList GraphQL** | Anime (TV, Movie, OVA, ONA) | Tidak (Gratis) | Primer anime: jadwal tayang realtime (`nextAiringEpisode`), nested 2-level graf prequel/sequel/movie, & discovery poster. |
 | **Jikan v4 (MyAnimeList)** | Anime & Relasi Franchise | Tidak (Gratis) | Verifikasi silang status/tanggal rilis & mendeteksi pengumuman sekuel terbaru. |
 | **Kitsu Edge API** | Anime & Cross-ID Mapping | Tidak (Gratis) | Fallback dan pemetaan lintas ID (MAL/AniDB). |
 | **TVMaze API** | Serial TV & Web Series | Tidak (Gratis) | Primer serial: daftar season, episode, status tayang, dan jadwal episode berikutnya. |
@@ -80,15 +81,13 @@ notifilm/
 1. Push repositori ini ke GitHub (branch `main` atau `master`).
 2. Buka tab **Actions** → pilih workflow **Build Android APK**.
    - Workflow berjalan otomatis setiap ada perubahan di folder `android/`, atau bisa dijalankan manual kapan saja lewat tombol **Run workflow**.
-3. Setelah selesai, buka run tersebut dan unduh file `.apk` di bagian **Artifacts** (`Notifilm-APK-v...`):
-   - `Notifilm-v...-release.apk` — direkomendasikan untuk dipakai sehari-hari (~2 MB, teroptimasi R8, langsung bisa di-install di Android 8.0+).
-   - `Notifilm-v...-debug.apk` — untuk debugging.
+3. Setelah selesai, buka run tersebut dan unduh **`Notifilm-v....apk`** di bagian **Artifacts** — langsung siap di-install & **bisa langsung ditimpa (in-place update)** di setiap versi baru tanpa perlu uninstall berkat signing keystore tetap (`android/app/notifilm-signing.jks`) dan `versionCode` otomatis naik.
 4. Untuk merilis versi resmi di halaman **Releases** GitHub, buat tag versi:
    ```bash
    git tag v1.0.0
    git push origin v1.0.0
    ```
-   GitHub Actions akan otomatis membuat **GitHub Release** lengkap dengan file `.apk` dan `SHA256SUMS.txt`.
+   GitHub Actions akan otomatis membuat **GitHub Release** lengkap dengan file **`Notifilm-v1.0.0.apk`**.
 
 ### GitHub Secrets Opsional (Tidak Wajib)
 

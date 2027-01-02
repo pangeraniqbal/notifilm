@@ -140,4 +140,42 @@ class DomainLogicUnitTest {
         assertTrue("Airing tomorrow must sort before 2028 release", airingKey < futureKey)
         assertTrue("2028 release must sort before TBA", futureKey < tbaKey)
     }
+
+    @Test
+    fun evaluator_handlesProgressUncertainAndSkippedEntriesCorrectly() {
+        val franchise = TrackedFranchise(
+            id = "anilist:99",
+            title = "Kota Neon",
+            mediaType = MediaType.ANIME,
+            progressUncertain = true,
+            entries = listOf(
+                FranchiseEntry(
+                    id = "s1",
+                    franchiseId = "anilist:99",
+                    orderIndex = 0,
+                    title = "Kota Neon OVA",
+                    shortLabel = "OVA",
+                    kind = EntryKind.OVA,
+                    releaseState = EntryReleaseState.RELEASED_COMPLETE,
+                    skipped = true,
+                ),
+                FranchiseEntry(
+                    id = "s2",
+                    franchiseId = "anilist:99",
+                    orderIndex = 1,
+                    title = "Kota Neon S1",
+                    shortLabel = "Season 1",
+                    kind = EntryKind.SEASON,
+                    releaseState = EntryReleaseState.RELEASED_COMPLETE,
+                    watched = false,
+                ),
+            ),
+        )
+
+        val summary = ReleaseStatusEvaluator.evaluate(franchise, today = today)
+        assertEquals(FranchiseBucket.READY, summary.bucket)
+        assertEquals("s2", summary.nextActionableEntry?.id)
+        assertEquals("Tentukan terakhir nonton", summary.readyHeadline)
+        assertEquals("Tentukan terakhir nonton", summary.libraryStatusText)
+    }
 }

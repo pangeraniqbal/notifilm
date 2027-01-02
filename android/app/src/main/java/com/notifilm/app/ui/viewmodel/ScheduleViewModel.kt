@@ -51,6 +51,7 @@ data class ScheduleUiState(
     val undatedItems: List<ScheduleUndatedItem> = emptyList(),
     val popularUpcoming: List<MediaCandidate> = emptyList(),
     val trackedIds: Set<String> = emptySet(),
+    val isRefreshingCollection: Boolean = false,
     val isLoadingPopular: Boolean = false,
     val previewCandidate: MediaCandidate? = null,
     val previewFranchise: TrackedFranchise? = null,
@@ -63,6 +64,7 @@ class ScheduleViewModel(
 
     private val activeTabFlow = MutableStateFlow(ScheduleTab.MY_COLLECTION)
     private val popularFlow = MutableStateFlow<List<MediaCandidate>>(emptyList())
+    private val isRefreshingCollectionFlow = MutableStateFlow(false)
     private val isLoadingPopularFlow = MutableStateFlow(false)
     private val previewCandidateFlow = MutableStateFlow<MediaCandidate?>(null)
     private val previewFranchiseFlow = MutableStateFlow<TrackedFranchise?>(null)
@@ -88,20 +90,47 @@ class ScheduleViewModel(
             isLoadingPopular = loadingPop,
         )
     }.combine(
-        combine(previewCandidateFlow, previewFranchiseFlow, isLoadingPreviewFlow) { cand, prev, loadPrev ->
-            Triple(cand, prev, loadPrev)
+        combine(
+            isRefreshingCollectionFlow,
+            previewCandidateFlow,
+            previewFranchiseFlow,
+            isLoadingPreviewFlow,
+        ) { refreshingCol, cand, prev, loadPrev ->
+            ScheduleExtraState(refreshingCol, cand, prev, loadPrev)
         },
-    ) { base, (cand, prev, loadPrev) ->
+    ) { base, extra ->
         base.copy(
-            previewCandidate = cand,
-            previewFranchise = prev,
-            isLoadingPreview = loadPrev,
+            isRefreshingCollection = extra.refreshingCollection,
+            previewCandidate = extra.previewCandidate,
+            previewFranchise = extra.previewFranchise,
+            isLoadingPreview = extra.isLoadingPreview,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = ScheduleUiState(),
     )
+
+    fun refreshActiveTab(onFinished: (String) -> Unit = {}) {
+        if (activeTabFlow.value == ScheduleTab.MY_COLLECTION) {
+            if (isRefreshingCollectionFlow.value) return
+            viewModelScope.launch {
+                isRefreshingCollectionFlow.value = true
+                try {
+                    val changes = repository.syncAllFranchises(force = true).size
+                    onFinished(if (changes > 0) "$changes jadwal diperbarui" else "Semua jadwal sudah terbaru")
+                } finally {
+                    isRefreshingCollectionFlow.value = false
+                }
+            }
+        } else {
+            loadPopularUpcoming(forceRefresh = true)
+        }
+    }
+
+    fun retryPreview() {
+        previewCandidateFlow.value?.let { openCandidatePreview(it) }
+    }
 
     fun selectTab(tab: ScheduleTab) {
         activeTabFlow.value = tab
@@ -233,3 +262,10 @@ class ScheduleViewModel(
         return groups to undated
     }
 }
+
+private data class ScheduleExtraState(
+    val refreshingCollection: Boolean,
+    val previewCandidate: MediaCandidate?,
+    val previewFranchise: TrackedFranchise?,
+    val isLoadingPreview: Boolean,
+)

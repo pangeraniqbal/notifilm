@@ -63,6 +63,7 @@ fun QuickProgressSheet(
     preview: TrackedFranchise?,
     isLoading: Boolean,
     stepLabel: String? = null,
+    onRetry: (() -> Unit)? = null,
     onSave: (lastWatchedOrderIndex: Int?, progressUncertain: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -151,6 +152,34 @@ fun QuickProgressSheet(
                         color = NotifilmColors.TextSecondary,
                     )
                 }
+            } else if (preview == null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "Gagal memuat urutan tonton",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = NotifilmColors.TextPrimary,
+                    )
+                    Text(
+                        text = "Periksa koneksi internetmu lalu coba lagi.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = NotifilmColors.TextSecondary,
+                    )
+                    if (onRetry != null) {
+                        NotifilmPrimaryButton(
+                            text = "Coba lagi",
+                            onClick = onRetry,
+                        )
+                    }
+                    NotifilmSecondaryButton(
+                        text = "Tutup",
+                        onClick = onDismiss,
+                    )
+                }
             } else if (!forgotMode) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
@@ -177,10 +206,15 @@ fun QuickProgressSheet(
 
                 // Released / Airing entries in chronological order
                 selectableEntries.forEach { entry ->
-                    val yearHint = entry.releaseDate.year?.toString()
+                    val yearStr = entry.releaseDate.year?.toString()
+                    val trailingHint = when {
+                        entry.releaseState == EntryReleaseState.AIRING && yearStr != null -> "$yearStr · Tayang"
+                        entry.releaseState == EntryReleaseState.AIRING -> "Tayang"
+                        else -> yearStr
+                    }
                     ProgressRadioRow(
                         label = entry.shortLabel,
-                        trailingHint = yearHint,
+                        trailingHint = trailingHint,
                         selected = selectedOrderIndex == entry.orderIndex,
                         onClick = { selectedOrderIndex = entry.orderIndex },
                     )

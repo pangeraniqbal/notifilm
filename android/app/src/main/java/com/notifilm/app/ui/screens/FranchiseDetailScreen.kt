@@ -1,7 +1,9 @@
 package com.notifilm.app.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,14 +22,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -36,6 +39,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -47,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,6 +67,8 @@ import com.notifilm.app.domain.model.MediaType
 import com.notifilm.app.ui.components.CountdownBadge
 import com.notifilm.app.ui.components.NotifilmCard
 import com.notifilm.app.ui.components.NotifilmPoster
+import com.notifilm.app.ui.components.NotifilmPrimaryButton
+import com.notifilm.app.ui.components.NotifilmSecondaryButton
 import com.notifilm.app.ui.components.QuickProgressSheet
 import com.notifilm.app.ui.theme.NotifilmColors
 import com.notifilm.app.ui.theme.NotifilmRadius
@@ -74,6 +81,7 @@ import com.notifilm.app.ui.viewmodel.viewModelFactory
 fun FranchiseDetailScreen(
     franchiseId: String,
     onBack: () -> Unit,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val container = rememberAppContainer()
@@ -89,6 +97,7 @@ fun FranchiseDetailScreen(
     val state by vm.uiState.collectAsStateWithLifecycle()
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showQuickProgressSheet by remember { mutableStateOf(false) }
+    var longPressedEntry by remember { mutableStateOf<FranchiseEntry?>(null) }
 
     LaunchedEffect(state.isDeleted) {
         if (state.isDeleted) {
@@ -110,7 +119,9 @@ fun FranchiseDetailScreen(
                 TextButton(
                     onClick = {
                         showDeleteDialog = false
+                        val deletedTitle = franchise.title
                         vm.deleteFranchise()
+                        onShowMessage("$deletedTitle dihapus dari koleksiku")
                     },
                 ) {
                     Text(text = "Hapus", color = NotifilmColors.AlertCoral)
@@ -138,9 +149,74 @@ fun FranchiseDetailScreen(
         )
     }
 
+    val selectedOptionEntry = longPressedEntry
+    if (selectedOptionEntry != null) {
+        val isReleasedOrAiring = selectedOptionEntry.releaseState == EntryReleaseState.RELEASED_COMPLETE ||
+            selectedOptionEntry.releaseState == EntryReleaseState.AIRING
+        ModalBottomSheet(
+            onDismissRequest = { longPressedEntry = null },
+            containerColor = NotifilmColors.Surface,
+            contentColor = NotifilmColors.TextPrimary,
+            shape = RoundedCornerShape(topStart = NotifilmRadius.Sheet, topEnd = NotifilmRadius.Sheet),
+            dragHandle = null,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = selectedOptionEntry.shortLabel,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = NotifilmColors.TextPrimary,
+                )
+                if (isReleasedOrAiring) {
+                    NotifilmPrimaryButton(
+                        text = "Tandai selesai sampai sini",
+                        leadingIcon = Icons.Rounded.Check,
+                        onClick = {
+                            vm.markWatchedUpTo(selectedOptionEntry.orderIndex)
+                            longPressedEntry = null
+                            onShowMessage("Progres disimpan sampai ${selectedOptionEntry.shortLabel}")
+                        },
+                    )
+                }
+                NotifilmSecondaryButton(
+                    text = if (selectedOptionEntry.skipped) "Tampilkan lagi bagian ini" else "Lewati bagian ini",
+                    onClick = {
+                        val wasSkipped = selectedOptionEntry.skipped
+                        vm.toggleEntrySkipped(selectedOptionEntry.id, wasSkipped)
+                        longPressedEntry = null
+                        onShowMessage(
+                            if (wasSkipped) "${selectedOptionEntry.shortLabel} ditampilkan lagi"
+                            else "${selectedOptionEntry.shortLabel} dilewati",
+                        )
+                    },
+                )
+                if (selectedOptionEntry.watchedEpisodes > 0) {
+                    NotifilmSecondaryButton(
+                        text = "Reset episode ke 0",
+                        onClick = {
+                            vm.resetEpisodes(selectedOptionEntry.id)
+                            longPressedEntry = null
+                        },
+                    )
+                }
+            }
+        }
+    }
+
     PullToRefreshBox(
         isRefreshing = state.isSyncing,
-        onRefresh = vm::refreshNow,
+        onRefresh = {
+            vm.refreshNow { changes ->
+                onShowMessage(
+                    if (changes > 0) "$changes pembaruan ditemukan" else "Info sudah terbaru",
+                )
+            }
+        },
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding()
@@ -156,39 +232,20 @@ fun FranchiseDetailScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-        item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = stringResource(R.string.action_back),
-                        tint = NotifilmColors.TextPrimary,
-                    )
-                }
-                if (franchise != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = vm::refreshNow,
-                            enabled = !state.isSyncing,
-                        ) {
-                            if (state.isSyncing) {
-                                CircularProgressIndicator(
-                                    color = NotifilmColors.Primary,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = stringResource(R.string.action_refresh),
-                                    tint = NotifilmColors.TextSecondary,
-                                )
-                            }
-                        }
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
+                            tint = NotifilmColors.TextPrimary,
+                        )
+                    }
+                    if (franchise != null) {
                         IconButton(onClick = { showDeleteDialog = true }) {
                             Icon(
                                 imageVector = Icons.Outlined.DeleteOutline,
@@ -199,88 +256,126 @@ fun FranchiseDetailScreen(
                     }
                 }
             }
-        }
 
-        if (state.isLoading) {
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(260.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(
-                        color = NotifilmColors.Primary,
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(28.dp),
-                    )
-                }
-            }
-        } else if (franchise == null) {
-            item {
-                NotifilmCard {
-                    Text(
-                        text = "Tontonan tidak ditemukan di koleksi.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = NotifilmColors.TextSecondary,
-                    )
-                }
-            }
-        } else {
-            item {
-                NotifilmPoster(
-                    title = franchise.title,
-                    posterUrl = franchise.backdropUrl ?: franchise.posterUrl,
-                    cornerRadius = NotifilmRadius.Card,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1.62f),
-                )
-            }
-
-            item {
-                val typeLabel = when (franchise.mediaType) {
-                    MediaType.ANIME -> "Anime"
-                    MediaType.MOVIE -> "Film"
-                    MediaType.SERIES -> "Serial"
-                }
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
-                ) {
-                    Text(
-                        text = franchise.title,
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = NotifilmColors.TextPrimary,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+            if (state.isLoading) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(260.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
+                        CircularProgressIndicator(
+                            color = NotifilmColors.Primary,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
+            } else if (franchise == null) {
+                item {
+                    NotifilmCard {
                         Text(
-                            text = "$typeLabel · urutan tonton",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "Tontonan tidak ditemukan di koleksi.",
+                            style = MaterialTheme.typography.bodyLarge,
                             color = NotifilmColors.TextSecondary,
                         )
-                        if (franchise.entries.size > 1) {
+                    }
+                }
+            } else {
+                item {
+                    NotifilmPoster(
+                        title = franchise.title,
+                        posterUrl = franchise.backdropUrl ?: franchise.posterUrl,
+                        cornerRadius = NotifilmRadius.Card,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1.62f),
+                    )
+                }
+
+                item {
+                    val typeLabel = when (franchise.mediaType) {
+                        MediaType.ANIME -> "Anime"
+                        MediaType.MOVIE -> "Film"
+                        MediaType.SERIES -> "Serial"
+                    }
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                    ) {
+                        Text(
+                            text = franchise.title,
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = NotifilmColors.TextPrimary,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
                             Text(
-                                text = "Atur cepat",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = NotifilmColors.Primary,
-                                modifier = Modifier.clickable { showQuickProgressSheet = true },
+                                text = "$typeLabel · urutan tonton",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = NotifilmColors.TextSecondary,
                             )
+                            if (franchise.entries.size > 1) {
+                                Text(
+                                    text = "Atur cepat",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = NotifilmColors.Primary,
+                                    modifier = Modifier.clickable { showQuickProgressSheet = true },
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            if (franchise.progressUncertain) {
+                if (franchise.progressUncertain) {
+                    item {
+                        NotifilmCard(
+                            containerColor = NotifilmColors.PrimaryContainer,
+                            contentPadding = 14.dp,
+                            onClick = { showQuickProgressSheet = true },
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "Belum yakin terakhir nonton?",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = NotifilmColors.OnPrimaryContainer,
+                                )
+                                Text(
+                                    text = "Atur cepat",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = NotifilmColors.Primary,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                items(
+                    items = franchise.entries.sortedBy { it.orderIndex },
+                    key = { it.id },
+                ) { entry ->
+                    WatchOrderEntryRow(
+                        entry = entry,
+                        onToggleWatched = { vm.toggleEntryWatched(entry.id, entry.watched) },
+                        onLongPress = { longPressedEntry = entry },
+                        onIncrementEpisode = { vm.incrementEpisode(entry.id, entry.watchedEpisodes) },
+                        onDecrementEpisode = { vm.decrementEpisode(entry.id, entry.watchedEpisodes) },
+                    )
+                }
+
                 item {
+                    Spacer(modifier = Modifier.height(4.dp))
                     NotifilmCard(
-                        containerColor = NotifilmColors.PrimaryContainer,
-                        contentPadding = 14.dp,
-                        onClick = { showQuickProgressSheet = true },
+                        onClick = { vm.setNotifyOnRelease(!franchise.notifyOnRelease) },
+                        contentPadding = 16.dp,
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -288,87 +383,59 @@ fun FranchiseDetailScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = "Belum yakin terakhir nonton?",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = NotifilmColors.OnPrimaryContainer,
+                                text = stringResource(R.string.detail_remind_on_release),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = NotifilmColors.TextPrimary,
                             )
-                            Text(
-                                text = "Atur cepat",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = NotifilmColors.Primary,
+                            Checkbox(
+                                checked = franchise.notifyOnRelease,
+                                onCheckedChange = vm::setNotifyOnRelease,
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = NotifilmColors.Primary,
+                                    uncheckedColor = NotifilmColors.TextSecondary,
+                                    checkmarkColor = NotifilmColors.OnPrimary,
+                                ),
                             )
                         }
                     }
                 }
-            }
 
-            items(
-                items = franchise.entries.sortedBy { it.orderIndex },
-                key = { it.id },
-            ) { entry ->
-                WatchOrderEntryRow(
-                    entry = entry,
-                    onToggleWatched = { vm.toggleEntryWatched(entry.id, entry.watched) },
-                    onIncrementEpisode = { vm.incrementEpisode(entry.id, entry.watchedEpisodes) },
-                )
-            }
-
-            item {
-                Spacer(modifier = Modifier.height(4.dp))
-                NotifilmCard(
-                    onClick = { vm.setNotifyOnRelease(!franchise.notifyOnRelease) },
-                    contentPadding = 16.dp,
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
+                if (franchise.sources.isNotEmpty()) {
+                    item {
+                        val sourceNames = franchise.sources.joinToString(" · ") { it.displayName }
+                        val updatedLabel = formatRelativeSyncTime(franchise.lastSyncedEpochMs)
                         Text(
-                            text = stringResource(R.string.detail_remind_on_release),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = NotifilmColors.TextPrimary,
-                        )
-                        Checkbox(
-                            checked = franchise.notifyOnRelease,
-                            onCheckedChange = vm::setNotifyOnRelease,
-                            colors = CheckboxDefaults.colors(
-                                checkedColor = NotifilmColors.Primary,
-                                uncheckedColor = NotifilmColors.TextSecondary,
-                                checkmarkColor = NotifilmColors.OnPrimary,
-                            ),
+                            text = "Sumber: $sourceNames · $updatedLabel",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NotifilmColors.TextMuted,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
                         )
                     }
                 }
             }
-
-            if (franchise.sources.isNotEmpty()) {
-                item {
-                    val sourceNames = franchise.sources.joinToString(" · ") { it.displayName }
-                    val updatedLabel = formatRelativeSyncTime(franchise.lastSyncedEpochMs)
-                    Text(
-                        text = "Sumber: $sourceNames · $updatedLabel",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = NotifilmColors.TextMuted,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                    )
-                }
-            }
-        }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WatchOrderEntryRow(
     entry: FranchiseEntry,
     onToggleWatched: () -> Unit,
+    onLongPress: () -> Unit,
     onIncrementEpisode: () -> Unit,
+    onDecrementEpisode: () -> Unit,
 ) {
     val isReleasedOrAiring = entry.releaseState == EntryReleaseState.RELEASED_COMPLETE ||
         entry.releaseState == EntryReleaseState.AIRING
 
     val (icon, iconTint, statusText, statusColor) = when {
+        entry.skipped -> Quadruple(
+            Icons.Outlined.VisibilityOff,
+            NotifilmColors.TextMuted,
+            "Dilewati",
+            NotifilmColors.TextMuted,
+        )
         entry.watched -> Quadruple(
             Icons.Rounded.Check,
             NotifilmColors.TextSecondary,
@@ -425,72 +492,105 @@ private fun WatchOrderEntryRow(
         )
     }
 
-    val showEpisodeIncrement = !entry.watched &&
+    val showEpisodeControls = !entry.watched &&
+        !entry.skipped &&
         isReleasedOrAiring &&
         entry.kind != EntryKind.MOVIE &&
         ((entry.totalEpisodes ?: 0) > 1 || entry.releaseState == EntryReleaseState.AIRING)
 
-    NotifilmCard(
-        onClick = if (isReleasedOrAiring) onToggleWatched else null,
-        contentPadding = 16.dp,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(22.dp),
+    val shape = RoundedCornerShape(NotifilmRadius.Card)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (entry.skipped) 0.58f else 1f)
+            .clip(shape)
+            .background(NotifilmColors.Surface)
+            .combinedClickable(
+                onClick = {
+                    if (entry.skipped) {
+                        onLongPress()
+                    } else if (isReleasedOrAiring) {
+                        onToggleWatched()
+                    }
+                },
+                onLongClick = onLongPress,
             )
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Text(
-                    text = entry.shortLabel,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = NotifilmColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = statusColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                text = entry.shortLabel,
+                style = MaterialTheme.typography.titleSmall,
+                color = NotifilmColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = statusColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
 
-            if (showEpisodeIncrement) {
-                val epLabel = if (entry.totalEpisodes != null && entry.totalEpisodes > 0) {
-                    "Ep ${entry.watchedEpisodes}/${entry.totalEpisodes}"
-                } else {
-                    "Ep ${entry.watchedEpisodes}"
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(NotifilmColors.SurfaceElevated)
-                        .clickable(onClick = onIncrementEpisode)
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                ) {
+        if (showEpisodeControls) {
+            val epLabel = if (entry.totalEpisodes != null && entry.totalEpisodes > 0) {
+                "Ep ${entry.watchedEpisodes}/${entry.totalEpisodes}"
+            } else {
+                "Ep ${entry.watchedEpisodes}"
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(NotifilmColors.SurfaceElevated),
+            ) {
+                if (entry.watchedEpisodes > 0) {
                     Text(
-                        text = "$epLabel  +1",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = NotifilmColors.Primary,
+                        text = "−",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = NotifilmColors.TextSecondary,
+                        modifier = Modifier
+                            .clickable(onClick = onDecrementEpisode)
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
                     )
                 }
-            } else if (!entry.watched && entry.releaseState == EntryReleaseState.UPCOMING_DATED) {
-                val countdown = IndonesianDateFormatter.formatCountdownBadge(entry.releaseDate)
-                if (!countdown.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    CountdownBadge(label = countdown)
-                }
+                Text(
+                    text = epLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = NotifilmColors.TextPrimary,
+                    modifier = Modifier.padding(
+                        start = if (entry.watchedEpisodes > 0) 2.dp else 11.dp,
+                        end = 4.dp,
+                    ),
+                )
+                Text(
+                    text = "+1",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = NotifilmColors.Primary,
+                    modifier = Modifier
+                        .clickable(onClick = onIncrementEpisode)
+                        .padding(start = 4.dp, end = 11.dp, top = 7.dp, bottom = 7.dp),
+                )
+            }
+        } else if (!entry.watched && !entry.skipped && entry.releaseState == EntryReleaseState.UPCOMING_DATED) {
+            val countdown = IndonesianDateFormatter.formatCountdownBadge(entry.releaseDate)
+            if (!countdown.isNullOrBlank()) {
+                Spacer(modifier = Modifier.width(8.dp))
+                CountdownBadge(label = countdown)
             }
         }
     }

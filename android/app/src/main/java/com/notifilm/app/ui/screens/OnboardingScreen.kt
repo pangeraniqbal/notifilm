@@ -84,6 +84,7 @@ fun OnboardingScreen(
             preview = state.activePreview,
             isLoading = state.isLoadingPreview,
             stepLabel = state.stepLabel,
+            onRetry = vm::retryCurrentPreview,
             onSave = { orderIdx, uncertain ->
                 vm.saveCurrentAndAdvance(orderIdx, uncertain)
             },

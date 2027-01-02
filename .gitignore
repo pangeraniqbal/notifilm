@@ -20,7 +20,8 @@ captures/
 .externalNativeBuild/
 .cxx/
 
-# Signing keys & local secrets
+# Signing keys & local secrets (keep bundled project signing keystore for consistent in-place updates)
 *.jks
 *.keystore
+!android/app/notifilm-signing.jks
 secrets.properties

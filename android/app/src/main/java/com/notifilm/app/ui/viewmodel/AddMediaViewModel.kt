@@ -198,6 +198,10 @@ class AddMediaViewModel(
         }
     }
 
+    fun retryPreview() {
+        internalState.value.previewCandidate?.let { openCandidatePreview(it) }
+    }
+
     fun dismissPreview() {
         previewJob?.cancel()
         internalState.update {

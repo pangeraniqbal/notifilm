@@ -138,18 +138,6 @@ object NotifilmNotificationHelper {
         )
     }
 
-    suspend fun showSampleTestNotification(context: Context): Boolean {
-        val sample = PlannedNotification(
-            eventKey = "sample_test_notification",
-            franchiseId = "",
-            title = "Notifikasi Notifilm aktif!",
-            body = "Kamu akan langsung dikabari saat lanjutan film & anime rilis",
-            posterUrl = null,
-            channel = NotificationChannelKind.RELEASES,
-        )
-        return showNotification(context, sample)
-    }
-
     private fun showRawNotification(
         context: Context,
         notificationId: Int,

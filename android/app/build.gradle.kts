@@ -34,11 +34,14 @@ val releaseStorePassword: String? = providers.environmentVariable("RELEASE_STORE
 val releaseKeyAlias: String? = providers.environmentVariable("RELEASE_KEY_ALIAS").orNull
 val releaseKeyPassword: String? = providers.environmentVariable("RELEASE_KEY_PASSWORD").orNull
 
-val hasReleaseKeystore = !releaseStoreFilePath.isNullOrBlank() &&
+val hasCustomReleaseKeystore = !releaseStoreFilePath.isNullOrBlank() &&
     !releaseStorePassword.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank() &&
     file(releaseStoreFilePath).exists()
+
+val bundledSigningKeystore = file("notifilm-signing.jks")
+val hasBundledSigningKeystore = bundledSigningKeystore.exists()
 
 android {
     namespace = "com.notifilm.app"
@@ -60,12 +63,18 @@ android {
     }
 
     signingConfigs {
-        if (hasReleaseKeystore) {
-            create("release") {
+        create("release") {
+            if (hasCustomReleaseKeystore) {
                 storeFile = file(releaseStoreFilePath!!)
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
+            } else if (hasBundledSigningKeystore) {
+                // Consistent project keystore so every GitHub Actions build can update in-place without package conflicts
+                storeFile = bundledSigningKeystore
+                storePassword = "notifilm-release-sign"
+                keyAlias = "notifilm"
+                keyPassword = "notifilm-release-sign"
             }
         }
     }
@@ -82,8 +91,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Keep APK directly installable even before custom release keystore secrets are configured
-            signingConfig = if (hasReleaseKeystore) {
+            signingConfig = if (hasCustomReleaseKeystore || hasBundledSigningKeystore) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")

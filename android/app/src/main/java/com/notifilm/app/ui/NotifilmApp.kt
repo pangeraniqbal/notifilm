@@ -236,6 +236,7 @@ fun NotifilmApp(
                             onOpenAdd = {
                                 navController.navigate(NotifilmRoute.AddMedia)
                             },
+                            onShowMessage = ::showToastMessage,
                         )
                     }
 
@@ -262,6 +263,7 @@ fun NotifilmApp(
                         FranchiseDetailScreen(
                             franchiseId = route.franchiseId,
                             onBack = { navController.popBackStack() },
+                            onShowMessage = ::showToastMessage,
                         )
                     }
 

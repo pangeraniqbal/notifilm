@@ -134,6 +134,11 @@ class OnboardingViewModel(
         }
     }
 
+    fun retryCurrentPreview() {
+        _uiState.update { it.copy(isLoadingPreview = true, activePreview = null) }
+        loadPreviewForCurrentQueueItem()
+    }
+
     fun dismissCurrentPreview() {
         advanceQueueOrFinish()
     }

@@ -81,7 +81,7 @@ private val StoryGenres = listOf(
     "Sekolah", "Fantasi", "Isekai", "Aksi",
     "Sci-Fi", "Romansa", "Misteri", "Horor", "Komedi", "Petualangan",
 )
-private val ClueYears: List<Int?> = listOf(null, 2027, 2026, 2025, 2024, 2023, 2022, 2021, 2020)
+private val ClueYears: List<Int?> = listOf(null, 2027, 2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018, 2017, 2016, 2015)
 
 @Composable
 fun AddMediaScreen(
@@ -107,6 +107,7 @@ fun AddMediaScreen(
             posterFallback = activeCandidate.posterUrl,
             preview = state.previewFranchise,
             isLoading = state.isLoadingPreview,
+            onRetry = vm::retryPreview,
             onSave = { orderIdx, uncertain ->
                 vm.saveCandidatePreview(orderIdx, uncertain) { savedTitle ->
                     onShowMessage("$savedTitle ditambahkan ke koleksiku")
@@ -399,7 +400,9 @@ fun AddMediaScreen(
                             NotifilmEmptyState(
                                 icon = Icons.Outlined.SearchOff,
                                 title = "Judul tidak ditemukan",
-                                subtitle = "Coba sebagian kata saja atau pakai petunjuk visual di bawah.",
+                                subtitle = "Coba ejaan lain, sebagian kata saja, atau periksa koneksi internetmu.",
+                                actionLabel = "Coba lagi",
+                                onActionClick = vm::submitQueryImmediate,
                                 modifier = Modifier.padding(horizontal = 20.dp),
                             )
                         }

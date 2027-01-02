@@ -22,9 +22,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -49,10 +51,12 @@ import com.notifilm.app.ui.viewmodel.ScheduleViewModel
 import com.notifilm.app.ui.viewmodel.rememberAppContainer
 import com.notifilm.app.ui.viewmodel.viewModelFactory
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScheduleScreen(
     onOpenFranchise: (String) -> Unit,
     onOpenAdd: () -> Unit,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val container = rememberAppContainer()
@@ -68,23 +72,35 @@ fun ScheduleScreen(
             posterFallback = activeCandidate.posterUrl,
             preview = state.previewFranchise,
             isLoading = state.isLoadingPreview,
+            onRetry = vm::retryPreview,
             onSave = vm::saveCandidatePreview,
             onDismiss = vm::dismissPreview,
         )
     }
 
-    LazyColumn(
+    val isRefreshing = if (state.activeTab == ScheduleTab.MY_COLLECTION) {
+        state.isRefreshingCollection
+    } else {
+        state.isLoadingPopular && state.popularUpcoming.isNotEmpty()
+    }
+
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = { vm.refreshActiveTab(onShowMessage) },
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding(),
-        contentPadding = PaddingValues(
-            start = 20.dp,
-            end = 20.dp,
-            top = 16.dp,
-            bottom = 40.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 20.dp,
+                end = 20.dp,
+                top = 16.dp,
+                bottom = 40.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -210,6 +226,7 @@ fun ScheduleScreen(
                     )
                 }
             }
+        }
         }
     }
 }

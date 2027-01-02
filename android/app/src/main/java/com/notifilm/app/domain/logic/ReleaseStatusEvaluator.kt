@@ -72,8 +72,10 @@ object ReleaseStatusEvaluator {
             else -> FranchiseBucket.COMPLETED
         }
 
-        val readyHeadline = nextReady?.let { entry ->
-            buildReadyHeadline(entry = entry, hasWatchedAnything = hasWatchedAnything)
+        val readyHeadline = when {
+            franchise.progressUncertain && nextReady != null -> "Tentukan terakhir nonton"
+            nextReady != null -> buildReadyHeadline(entry = nextReady, hasWatchedAnything = hasWatchedAnything)
+            else -> null
         }
 
         val upcomingSubtitle = nextUpcoming?.let { entry ->
@@ -93,9 +95,10 @@ object ReleaseStatusEvaluator {
             )
         }
 
-        val libraryStatusText = when (bucket) {
-            FranchiseBucket.READY -> "Siap ditonton"
-            FranchiseBucket.WAITING -> {
+        val libraryStatusText = when {
+            franchise.progressUncertain -> "Tentukan terakhir nonton"
+            bucket == FranchiseBucket.READY -> "Siap ditonton"
+            bucket == FranchiseBucket.WAITING -> {
                 val suffix = when {
                     !countdownBadge.isNullOrBlank() -> countdownBadge
                     nextUpcoming?.releaseDate?.precision == ReleasePrecision.MONTH_YEAR -> {
@@ -106,7 +109,7 @@ object ReleaseStatusEvaluator {
                 }
                 if (suffix != null) "Menunggu · $suffix" else "Menunggu"
             }
-            FranchiseBucket.COMPLETED -> "Tamat"
+            else -> "Tamat"
         }
 
         return FranchiseSummary(

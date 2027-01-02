@@ -43,14 +43,16 @@ class FranchiseDetailViewModel(
         initialValue = FranchiseDetailUiState(),
     )
 
-    fun refreshNow() {
+    fun refreshNow(onFinished: (Int) -> Unit = {}) {
         if (isSyncingFlow.value) return
         viewModelScope.launch {
             isSyncingFlow.value = true
+            var changesCount = 0
             try {
-                repository.syncSingleFranchise(franchiseId)
+                changesCount = repository.syncSingleFranchise(franchiseId).size
             } finally {
                 isSyncingFlow.value = false
+                onFinished(changesCount)
             }
         }
     }
@@ -64,6 +66,37 @@ class FranchiseDetailViewModel(
     fun incrementEpisode(entryId: String, currentWatchedEpisodes: Int) {
         viewModelScope.launch {
             repository.updateEntryWatchedEpisodes(franchiseId, entryId, currentWatchedEpisodes + 1)
+        }
+    }
+
+    fun decrementEpisode(entryId: String, currentWatchedEpisodes: Int) {
+        if (currentWatchedEpisodes <= 0) return
+        viewModelScope.launch {
+            repository.updateEntryWatchedEpisodes(franchiseId, entryId, currentWatchedEpisodes - 1)
+        }
+    }
+
+    fun resetEpisodes(entryId: String) {
+        viewModelScope.launch {
+            repository.updateEntryWatchedEpisodes(franchiseId, entryId, 0)
+        }
+    }
+
+    fun toggleEntrySkipped(entryId: String, currentlySkipped: Boolean) {
+        viewModelScope.launch {
+            repository.setEntrySkipped(entryId, !currentlySkipped)
+        }
+    }
+
+    fun markWatchedUpTo(orderIndex: Int) {
+        val current = uiState.value.franchise ?: return
+        viewModelScope.launch {
+            repository.saveFranchiseWithProgress(
+                preview = current,
+                lastWatchedOrderIndex = orderIndex,
+                progressUncertain = false,
+                notifyOnRelease = current.notifyOnRelease,
+            )
         }
     }
 
